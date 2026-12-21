@@ -12,6 +12,7 @@
 #include <Logging.h>
 
 #include <cstring>
+#include <new>
 
 namespace xtc {
 
@@ -517,6 +518,9 @@ XtcError XtcParser::loadPageStreaming(uint32_t pageIndex,
   if (headerRead != sizeof(XtgPageHeader) || pageHeader.magic != expectedMagic) {
     return XtcError::READ_ERROR;
   }
+  if (pageHeader.width != page.width || pageHeader.height != page.height) {
+    return XtcError::CORRUPTED_HEADER;
+  }
 
   // Calculate bitmap size based on bit depth
   // XTG (1-bit): Row-major, ((width+7)/8) * height bytes
@@ -545,19 +549,21 @@ XtcError XtcParser::loadPageStreaming(uint32_t pageIndex,
   }
 
   // Read in chunks
-  std::vector<uint8_t> chunk(chunkSize);
+  if (chunkSize == 0) return XtcError::MEMORY_ERROR;
+  std::unique_ptr<uint8_t[]> chunk(new (std::nothrow) uint8_t[chunkSize]);
+  if (!chunk) return XtcError::MEMORY_ERROR;
   size_t totalRead = startOffset;
 
   while (totalRead < end) {
     if (shouldCancel && shouldCancel(cancelCtx)) return XtcError::CANCELLED;
     size_t toRead = std::min(chunkSize, end - totalRead);
-    size_t bytesRead = m_file.read(chunk.data(), toRead);
+    const auto bytesRead = m_file.read(chunk.get(), toRead);
 
-    if (bytesRead == 0) {
+    if (bytesRead <= 0 || static_cast<size_t>(bytesRead) > toRead) {
       return XtcError::READ_ERROR;
     }
 
-    callback(chunk.data(), bytesRead, totalRead);
+    callback(chunk.get(), bytesRead, totalRead);
     totalRead += bytesRead;
   }
 

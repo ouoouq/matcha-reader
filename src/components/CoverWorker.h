@@ -81,7 +81,7 @@ class CoverWorker {
   // generated aspect-fill thumbs that could come out TALLER than requested (e.g. 232px for a
   // 226px request), which the home screen letterboxes into a white right stripe inside the cover
   // frame.
-  static bool thumbHeightValid(const std::string& thumbPath, int h);
+  static bool thumbHeightValid(const std::string& thumbPath, int h, bool isXtc = false);
 
   // Books whose job ran to completion this session without a thumbnail and without a permanent
   // verdict (a protected book missing its key, a decode that did not fit). Each attempt releases

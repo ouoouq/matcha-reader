@@ -197,7 +197,8 @@ void HomeActivity::postNextCoverJob(const int coverHeight) {
     // the card then skipped regeneration and drew a placeholder forever.
     const bool coverMissing =
         !coverIsThumb || !FsHelpers::hasCurrentThumbBmp(
-                             "HOME", UITheme::getCoverThumbPath(book.coverBmpPath, coverHeight), THUMB_BMP_FORMAT);
+                             "HOME", UITheme::getCoverThumbPath(book.coverBmpPath, coverHeight),
+                             FsHelpers::hasXtcExtension(book.path) ? Xtc::THUMB_FORMAT : THUMB_BMP_FORMAT);
     if (!coverMissing || CoverWorker::failedThisSession(book.path)) {
       coverScanIndex_++;
       continue;
@@ -208,7 +209,7 @@ void HomeActivity::postNextCoverJob(const int coverHeight) {
     job.addTargetHeight(coverHeight);
     // Coalesce the heap before handing the job over. Both halves of the conversion are
     // heap-hungry: the stylesheet parse gates on 64KB free per file and the cover inflates
-    // through a 32KB zip window, while the XTH cover page needs ~104KB contiguous and the manga
+    // through a 32KB zip window, while the XTG cover can need ~52KB contiguous and the manga
     // converter ~52KB. Measured on device, the parse skipped its last stylesheet at 45904 bytes
     // free and then DISCARDED the whole parse -- throwing away ~3.5s of work that would be redone
     // and re-discarded next time. Font caches reload on demand.

@@ -1,4 +1,4 @@
-name: PICCO XTC bookmark verification
+name: PICCO XTC bookmark and cover verification
 
 on:
   push:
@@ -64,12 +64,15 @@ jobs:
       - name: Host bookmark regression
         run: python test/test_xtc_bookmark_navigation.py
 
+      - name: Host XTC cover regression
+        run: python test/test_xtc_cover_thumbnails.py
+
       - name: Build PICCO test firmware
         run: pio run -e "$PIO_ENV" -j1
 
       - name: Upload PICCO test firmware
         uses: actions/upload-artifact@v6
         with:
-          name: picco-2.1.0-xtc-bookmarks-test
+          name: picco-2.1.0-xtc-bookmarks-covers-test
           path: .pio/build/picco-gh_release/firmware.bin
           if-no-files-found: error

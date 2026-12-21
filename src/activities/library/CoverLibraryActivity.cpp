@@ -219,7 +219,7 @@ namespace {
 // rebuilt from scratch on every switch between the two library screens.
 constexpr char LIBRARY_INDEX_PATH[] = "/.crosspoint/covers.idx";
 constexpr uint32_t LIBRARY_INDEX_MAGIC = 0x4C494258;  // "LIBX"
-constexpr uint8_t LIBRARY_INDEX_VERSION = 4;
+constexpr uint8_t LIBRARY_INDEX_VERSION = 5;
 constexpr size_t LIBRARY_INDEX_MAX_ENTRIES = 2048;  // guards a corrupt count against the heap
 }  // namespace
 
@@ -337,7 +337,7 @@ bool CoverLibraryActivity::stepLibraryScan() {
       if (!lock.held()) return false;
       book = recentBooks[scan_.thumbIndex];
     }
-    const auto publishBook = [this](const RecentBook& book) {
+    const auto publishBook = [this](const RecentBook& book, bool refreshCover = false) {
       bool changed = false;
       RenderLock lock{RenderLock::Try{}};
       if (!lock.held()) return false;
@@ -356,9 +356,10 @@ bool CoverLibraryActivity::stepLibraryScan() {
           live->coverBmpPath = book.coverBmpPath;
           changed = true;
         }
-        if (changed) {
-          if (shelvesLoaded) loadShelves();
+        if (changed && shelvesLoaded) loadShelves();
+        if (changed || refreshCover) {
           lastRendered.valid = false;
+          changed = true;
         }
       }
       lock.unlock();
@@ -373,7 +374,7 @@ bool CoverLibraryActivity::stepLibraryScan() {
     if (auto* result = coverWorker_.takeResult()) {
       const bool matches = result->book.path == book.path;
       if (matches && result->hasGridThumb) {
-        if (!publishBook(result->book)) return false;
+        if (!publishBook(result->book, FsHelpers::hasXtcExtension(book.path))) return false;
         RECENT_BOOKS.updateBook(result->book.path, result->book.title, result->book.author, result->book.coverBmpPath);
       }
       if (matches && (FsHelpers::hasEpubExtension(book.path) || FsHelpers::hasXtcExtension(book.path))) {
@@ -496,9 +497,9 @@ bool CoverLibraryActivity::stepLibraryScan() {
                                   indexed->modifiedStamp == bookStamp &&
                                   indexed->thumbHeight == static_cast<uint16_t>(thumbH) &&
                                   FsHelpers::hasContent("LIB", thumbPath);
-    const bool gridThumbOk = indexSaysThumbOk || CoverWorker::thumbHeightValid(thumbPath, thumbH);
+    const bool gridThumbOk = indexSaysThumbOk || CoverWorker::thumbHeightValid(thumbPath, thumbH, isXtc);
     const std::string shelfThumbPath = cachePath + "/thumb_" + std::to_string(SHELF_THUMB_HEIGHT) + ".bmp";
-    const bool shelfThumbOk = CoverWorker::thumbHeightValid(shelfThumbPath, SHELF_THUMB_HEIGHT);
+    const bool shelfThumbOk = CoverWorker::thumbHeightValid(shelfThumbPath, SHELF_THUMB_HEIGHT, isXtc);
     // Height-checked, not just present: earlier builds bounded the thumb's WIDTH too, so a
     // wide cover produced a file that is shorter than its name claims and the grid drew it
     // with a white strip below. thumbHeightValid() sends those through the generator again.

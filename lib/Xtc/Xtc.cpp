@@ -7,6 +7,8 @@
 
 #include "Xtc.h"
 
+#include "XtcThumbnail.h"
+
 #include <Bitmap.h>
 #include <FsHelpers.h>
 #include <HalStorage.h>
@@ -26,7 +28,6 @@ void yieldDuringThumbnail(uint8_t& rowsSinceYield) {
 }
 }  // namespace
 
-#include "../Memory/Memory.h"
 
 bool Xtc::load() {
   LOG_DBG("XTC", "Loading XTC: %s", filepath.c_str());
@@ -287,344 +288,162 @@ std::string Xtc::getThumbBmpPath() const { return cachePath + "/thumb_[HEIGHT].b
 std::string Xtc::getThumbBmpPath(int height) const { return cachePath + "/thumb_" + std::to_string(height) + ".bmp"; }
 
 bool Xtc::generateThumbBmp(int height, CancelFn shouldCancel, void* cancelCtx) const {
+  // Bitmap's supported height and the 2:3 cover box bound all thumbnail arithmetic.
+  if (height < 2 || height > 3072 || !loaded || !parser || parser->getPageCount() == 0) return false;
   const std::string thumbPath = getThumbBmpPath(height);
   const auto cancelled = [shouldCancel, cancelCtx] { return shouldCancel && shouldCancel(cancelCtx); };
   if (cancelled()) return false;
+  if (FsHelpers::hasCurrentThumbBmp("XTC", thumbPath, THUMB_FORMAT)) return true;
 
-  // Already generated. hasContent(), not exists(): the destination is opened for writing before
-  // the page decode runs, so a failed or cancelled run leaves a 0-byte file that exists() would
-  // report as a finished thumbnail forever (see Epub::generateThumbBmp).
-  if (FsHelpers::hasContent("XTC", thumbPath)) {
-    return true;
-  }
-
-  if (!loaded || !parser) {
-    LOG_ERR("XTC", "Cannot generate thumb BMP, file not loaded");
-    return false;
-  }
-
-  if (parser->getPageCount() == 0) {
-    LOG_ERR("XTC", "No pages in XTC file");
-    return false;
-  }
-
-  // Setup cache directory
-  setupCacheDir();
-
-  // Get first page info for cover
   xtc::PageInfo pageInfo;
-  if (!parser->getPageInfo(0, pageInfo)) {
-    LOG_DBG("XTC", "Failed to get first page info");
-    return false;
+  if (!parser->getPageInfo(0, pageInfo) || pageInfo.width == 0 || pageInfo.height == 0) return false;
+  setupCacheDir();
+  if (parser->getBitDepth() == 2) {
+    return generateThumbBmpStreamed(height, pageInfo, shouldCancel, cancelCtx);
   }
 
-  // Get bit depth
-  const uint8_t bitDepth = parser->getBitDepth();
+  const xtc::ThumbnailGeometry geometry(pageInfo.width, pageInfo.height, height * 2 / 3, height);
+  const uint32_t rowSize = (geometry.width + 31) / 32 * 4;
+  const size_t srcRowBytes = (pageInfo.width + 7) / 8;
+  const size_t bitmapSize = srcRowBytes * pageInfo.height;
+  auto scratch = makeUniqueNoThrow<uint8_t[]>(bitmapSize + rowSize);
+  FloydSteinberg1BitDitherer dither(geometry.width);
+  if (!scratch || !dither.isValid()) return false;
+  uint8_t* const pageBuffer = scratch.get();
+  uint8_t* const rowBuffer = pageBuffer + bitmapSize;
 
-  // Match the shared 2:3 cover box used by Home and Library.
-  int THUMB_TARGET_WIDTH = (height * 2) / 3;
-  int THUMB_TARGET_HEIGHT = height;
-
-  // Calculate scale factor
-  float scaleX = static_cast<float>(THUMB_TARGET_WIDTH) / pageInfo.width;
-  float scaleY = static_cast<float>(THUMB_TARGET_HEIGHT) / pageInfo.height;
-  float scale = (scaleX > scaleY) ? scaleX : scaleY;  // for cropping
-
-  // Only scale down, never up
-  if (scale >= 1.0f) {
-    // Page is already small enough, just use cover.bmp
-    // Copy cover.bmp to thumb.bmp
-    if (generateCoverBmp() && !cancelled()) {
-      HalFile src, dst;
-      if (Storage.openFileForRead("XTC", getCoverBmpPath(), src)) {
-        if (Storage.openFileForWrite("XTC", thumbPath, dst)) {
-          uint8_t buffer[512];
-          while (src.available()) {
-            if (cancelled()) {
-              dst.close();
-              Storage.remove(thumbPath.c_str());
-              return false;
-            }
-            size_t bytesRead = src.read(buffer, sizeof(buffer));
-            if (dst.write(buffer, bytesRead) != bytesRead) {
-              dst.close();
-              Storage.remove(thumbPath.c_str());
-              return false;
-            }
-          }
-        }
-      }
-      LOG_DBG("XTC", "Copied cover to thumb (no scaling needed)");
-      // hasContent(): an empty source, or a write path that never ran, still leaves the
-      // destination created-but-empty, and exists() would call that a successful copy.
-      return FsHelpers::hasContent("XTC", thumbPath);
-    }
-    return false;
-  }
-
-  const uint16_t thumbWidth = static_cast<uint16_t>(THUMB_TARGET_WIDTH);
-  const uint16_t thumbHeight = static_cast<uint16_t>(THUMB_TARGET_HEIGHT);
-  const uint16_t cropX =
-      static_cast<uint16_t>(std::max(0, (static_cast<int>(pageInfo.width * scale) - THUMB_TARGET_WIDTH) / 2));
-  const uint16_t cropY =
-      static_cast<uint16_t>(std::max(0, (static_cast<int>(pageInfo.height * scale) - THUMB_TARGET_HEIGHT) / 2));
-
-  LOG_DBG("XTC", "Generating thumb BMP: %dx%d -> %dx%d (scale: %.3f)", pageInfo.width, pageInfo.height, thumbWidth,
-          thumbHeight, scale);
-
-  // Allocate buffer for page data
-  size_t bitmapSize;
-  if (bitDepth == 2) {
-    bitmapSize = static_cast<size_t>(pageInfo.width) * ((static_cast<size_t>(pageInfo.height) + 7) / 8) * 2;
-  } else {
-    bitmapSize = ((pageInfo.width + 7) / 8) * pageInfo.height;
-  }
-  const uint32_t rowSize = (thumbWidth + 31) / 32 * 4;
-  // Page and row buffers in one block: two separate allocations of this size fragment the
-  // heap the image decoders need next.
-  auto thumbScratch = makeUniqueNoThrow<uint8_t[]>(bitmapSize + rowSize);
-  if (!thumbScratch) {
-    // ~104KB for a 2-bit 528x792 page, which does not fit the largest contiguous block on a
-    // fragmented heap (e.g. the Home screen). For 2-bit pages fall back to a low-memory
-    // streaming generator that reads the cover column-by-column (~5KB). 1-bit pages are half
-    // the size and keep the simple path.
-    if (bitDepth == 2) {
-      LOG_INF("XTC", "Thumb buffers (%lu bytes) OOM; using streaming thumb generator",
-              static_cast<unsigned long>(bitmapSize + rowSize));
-      return generateThumbBmpStreamed(height, pageInfo, thumbWidth, thumbHeight, scale, shouldCancel, cancelCtx);
-    }
-    LOG_ERR("XTC", "Failed to allocate thumb buffers (%lu bytes)", static_cast<unsigned long>(bitmapSize + rowSize));
-    return false;
-  }
-  uint8_t* pageBuffer = thumbScratch.get();
-  uint8_t* rowBuffer = thumbScratch.get() + bitmapSize;
-
-  // Read in bounded chunks so input/render cancellation is observed during the page load too.
   size_t bytesRead = 0;
-  const xtc::XtcError readResult = const_cast<Xtc*>(this)->loadPageStreaming(
+  const auto readResult = loadPageStreaming(
       0,
-      [&](const uint8_t* data, const size_t size, const size_t offset) {
-        if (offset + size > bitmapSize) return;
+      [&](const uint8_t* data, size_t size, size_t offset) {
+        if (offset > bitmapSize || size > bitmapSize - offset) return;
         std::memcpy(pageBuffer + offset, data, size);
         bytesRead = offset + size;
       },
       4096, shouldCancel, cancelCtx);
-  const bool wasCancelled = readResult == xtc::XtcError::CANCELLED || cancelled();
-  if (readResult != xtc::XtcError::OK || bytesRead != bitmapSize || wasCancelled) {
-    if (!wasCancelled) LOG_ERR("XTC", "Failed to load cover page for thumb");
-    return false;
-  }
+  if (readResult != xtc::XtcError::OK || bytesRead != bitmapSize || cancelled()) return false;
 
-  // Create thumbnail BMP file - use 1-bit format for fast home screen rendering (no gray passes)
   HalFile thumbBmp;
-  if (!Storage.openFileForWrite("XTC", thumbPath, thumbBmp)) {
-    LOG_DBG("XTC", "Failed to create thumb BMP file");
-    return false;
+  if (!Storage.openFileForWrite("XTC", thumbPath, thumbBmp)) return false;
+  bool complete = false;
+  const ScopedCleanup cleanup{[&] {
+    if (!complete) {
+      thumbBmp.close();
+      Storage.remove(thumbPath.c_str());
+    }
+  }};
+  BmpHeader header;
+  createBmpHeader(&header, geometry.width, geometry.height, BmpRowOrder::TopDown);
+  header.fileHeader.bfReserved1 = THUMB_FORMAT;
+  if (thumbBmp.write(reinterpret_cast<const uint8_t*>(&header), sizeof(header)) != sizeof(header)) return false;
+
+  uint8_t rowsSinceYield = 0;
+  for (uint32_t dstY = 0; dstY < geometry.height; ++dstY) {
+    if (cancelled()) return false;
+    memset(rowBuffer, 0, rowSize);
+    const auto ys = geometry.y(dstY);
+    for (uint32_t dstX = 0; dstX < geometry.width; ++dstX) {
+      const auto xs = geometry.x(dstX);
+      uint64_t graySum = 0;
+      for (uint32_t y = ys.begin; y < ys.end; ++y) {
+        for (uint32_t x = xs.begin; x < xs.end; ++x) {
+          if (pageBuffer[y * srcRowBytes + x / 8] & (1u << (7 - x % 8))) graySum += 255;
+        }
+      }
+      const uint64_t count = static_cast<uint64_t>(xs.end - xs.begin) * (ys.end - ys.begin);
+      rowBuffer[dstX / 8] |= dither.processPixel(graySum / count, dstX) << (7 - dstX % 8);
+    }
+    dither.nextRow();
+    if (thumbBmp.write(rowBuffer, rowSize) != rowSize) return false;
+    yieldDuringThumbnail(rowsSinceYield);
+  }
+  complete = true;
+  return true;
+}
+
+// XTH stores two column-major bit planes. Read bounded blocks from BOTH planes and
+// average source pixels before dithering down each output column (the transposed
+// Floyd-Steinberg pass). No full-page allocation and no low-memory loss of gray levels.
+bool Xtc::generateThumbBmpStreamed(int height, const xtc::PageInfo& pageInfo, CancelFn shouldCancel,
+                                   void* cancelCtx) const {
+  const auto cancelled = [shouldCancel, cancelCtx] { return shouldCancel && shouldCancel(cancelCtx); };
+  const xtc::ThumbnailGeometry geometry(pageInfo.width, pageInfo.height, height * 2 / 3, height);
+  const size_t colBytes = (static_cast<size_t>(pageInfo.height) + 7) / 8;
+  const size_t planeSize = static_cast<size_t>(pageInfo.width) * colBytes;
+  const uint32_t blockCols = std::max<size_t>(1, 4096 / colBytes);
+  const size_t blockBytes = blockCols * colBytes;
+  const uint32_t rowSize = (geometry.width + 31) / 32 * 4;
+  const size_t pixelsSize = static_cast<size_t>(rowSize) * geometry.height;
+  auto planes = makeUniqueNoThrow<uint8_t[]>(2 * blockBytes);
+  auto thumb = makeUniqueNoThrow<uint8_t[]>(pixelsSize);
+  auto sums = makeUniqueNoThrow<uint64_t[]>(geometry.height);
+  FloydSteinberg1BitDitherer dither(geometry.height);
+  if (!planes || !thumb || !sums || !dither.isValid()) return false;
+
+  uint32_t blockStart = 0, blockEnd = 0;
+  // The source columns are stored in reverse order. Load the block ending at
+  // the requested column, so the next (left-to-right) source column is cached.
+  const auto ensureColumn = [&](const uint32_t col) {
+    if (col >= blockStart && col < blockEnd) return true;
+    blockEnd = col + 1;
+    blockStart = blockEnd > blockCols ? blockEnd - blockCols : 0;
+    const size_t length = (blockEnd - blockStart) * colBytes;
+    for (size_t plane = 0; plane < 2; ++plane) {
+      const size_t start = plane * planeSize + blockStart * colBytes;
+      uint8_t* const dest = planes.get() + plane * blockBytes;
+      size_t bytesRead = 0;
+      const auto result = loadPageStreaming(
+          0, [&](const uint8_t* data, size_t size, size_t offset) {
+            if (offset < start || offset - start > length || size > length - (offset - start)) return;
+            std::memcpy(dest + (offset - start), data, size);
+            bytesRead = offset - start + size;
+          },
+          4096, shouldCancel, cancelCtx, start, length);
+      if (result != xtc::XtcError::OK || bytesRead != length || cancelled()) return false;
+    }
+    return true;
+  };
+
+  uint8_t colsSinceYield = 0;
+  for (uint32_t dstX = 0; dstX < geometry.width; ++dstX) {
+    if (cancelled()) return false;
+    std::fill_n(sums.get(), geometry.height, uint64_t{0});
+    const auto xs = geometry.x(dstX);
+    for (uint32_t x = xs.begin; x < xs.end; ++x) {
+      if (cancelled()) return false;
+      const uint32_t col = pageInfo.width - 1 - x;
+      if (!ensureColumn(col)) return false;
+      const uint8_t* const p1 = planes.get() + (col - blockStart) * colBytes;
+      const uint8_t* const p2 = p1 + blockBytes;
+      for (uint32_t dstY = 0; dstY < geometry.height; ++dstY) {
+        const auto ys = geometry.y(dstY);
+        for (uint32_t y = ys.begin; y < ys.end; ++y) {
+          sums[dstY] += xtc::xthGray(p1[y / 8], p2[y / 8], y);
+        }
+      }
+    }
+    for (uint32_t dstY = 0; dstY < geometry.height; ++dstY) {
+      const auto ys = geometry.y(dstY);
+      const uint64_t count = static_cast<uint64_t>(xs.end - xs.begin) * (ys.end - ys.begin);
+      thumb[dstY * rowSize + dstX / 8] |= dither.processPixel(sums[dstY] / count, dstY) << (7 - dstX % 8);
+    }
+    dither.nextRow();
+    yieldDuringThumbnail(colsSinceYield);
   }
 
-  // Write 1-bit BMP header (top-down row order)
-  BmpHeader bmpHeader;
-  createBmpHeader(&bmpHeader, thumbWidth, thumbHeight, BmpRowOrder::TopDown);
-  if (thumbBmp.write(reinterpret_cast<const uint8_t*>(&bmpHeader), sizeof(bmpHeader)) != sizeof(bmpHeader)) {
+  if (cancelled()) return false;
+  const std::string thumbPath = getThumbBmpPath(height);
+  HalFile thumbBmp;
+  if (!Storage.openFileForWrite("XTC", thumbPath, thumbBmp)) return false;
+  BmpHeader header;
+  createBmpHeader(&header, geometry.width, geometry.height, BmpRowOrder::TopDown);
+  header.fileHeader.bfReserved1 = THUMB_FORMAT;
+  if (thumbBmp.write(reinterpret_cast<const uint8_t*>(&header), sizeof(header)) != sizeof(header) ||
+      thumbBmp.write(thumb.get(), pixelsSize) != pixelsSize) {
     thumbBmp.close();
     Storage.remove(thumbPath.c_str());
     return false;
   }
-
-  // Fixed-point scale factor (16.16)
-  uint32_t scaleInv_fp = static_cast<uint32_t>(65536.0f / scale);
-
-  // Pre-calculate plane info for 2-bit mode
-  const size_t colBytes = (bitDepth == 2) ? ((pageInfo.height + 7) / 8) : 0;
-  const size_t planeSize = (bitDepth == 2) ? static_cast<size_t>(pageInfo.width) * colBytes : 0;
-  const uint8_t* plane1 = (bitDepth == 2) ? pageBuffer : nullptr;
-  const uint8_t* plane2 = (bitDepth == 2) ? pageBuffer + planeSize : nullptr;
-  const size_t srcRowBytes = (bitDepth == 1) ? ((pageInfo.width + 7) / 8) : 0;
-  uint8_t rowsSinceYield = 0;
-
-  for (uint16_t dstY = 0; dstY < thumbHeight; dstY++) {
-    if (cancelled()) {
-      thumbBmp.close();
-      Storage.remove(thumbPath.c_str());
-      return false;
-    }
-    memset(rowBuffer, 0xFF, rowSize);  // Start with all white (bit 1)
-
-    // Calculate source Y range with bounds checking
-    uint32_t srcYStart = (static_cast<uint32_t>(dstY + cropY) * scaleInv_fp) >> 16;
-    uint32_t srcYEnd = (static_cast<uint32_t>(dstY + cropY + 1) * scaleInv_fp) >> 16;
-    if (srcYStart >= pageInfo.height) srcYStart = pageInfo.height - 1;
-    if (srcYEnd > pageInfo.height) srcYEnd = pageInfo.height;
-    if (srcYEnd <= srcYStart) srcYEnd = srcYStart + 1;
-    if (srcYEnd > pageInfo.height) srcYEnd = pageInfo.height;
-
-    for (uint16_t dstX = 0; dstX < thumbWidth; dstX++) {
-      // Calculate source X range with bounds checking
-      uint32_t srcXStart = (static_cast<uint32_t>(dstX + cropX) * scaleInv_fp) >> 16;
-      uint32_t srcXEnd = (static_cast<uint32_t>(dstX + cropX + 1) * scaleInv_fp) >> 16;
-      if (srcXStart >= pageInfo.width) srcXStart = pageInfo.width - 1;
-      if (srcXEnd > pageInfo.width) srcXEnd = pageInfo.width;
-      if (srcXEnd <= srcXStart) srcXEnd = srcXStart + 1;
-      if (srcXEnd > pageInfo.width) srcXEnd = pageInfo.width;
-
-      // Area averaging: sum grayscale values (0-255 range)
-      uint32_t graySum = 0;
-      uint32_t totalCount = 0;
-
-      for (uint32_t srcY = srcYStart; srcY < srcYEnd && srcY < pageInfo.height; srcY++) {
-        for (uint32_t srcX = srcXStart; srcX < srcXEnd && srcX < pageInfo.width; srcX++) {
-          uint8_t grayValue = 255;  // Default: white
-
-          if (bitDepth == 2) {
-            // XTH 2-bit mode: pixel value 0-3
-            // Bounds check for column index
-            if (srcX < pageInfo.width) {
-              const size_t colIndex = pageInfo.width - 1 - srcX;
-              const size_t byteInCol = srcY / 8;
-              const size_t bitInByte = 7 - (srcY % 8);
-              const size_t byteOffset = colIndex * colBytes + byteInCol;
-              // Bounds check for buffer access
-              if (byteOffset < planeSize) {
-                const uint8_t bit1 = (plane1[byteOffset] >> bitInByte) & 1;
-                const uint8_t bit2 = (plane2[byteOffset] >> bitInByte) & 1;
-                const uint8_t pixelValue = (bit1 << 1) | bit2;
-                // pixelValue: 0=white, 1=dark gray, 2=light gray, 3=black —
-                // same semantics as the cover's kXthToBmp mapping above
-                static constexpr uint8_t kXthToGray[4] = {255, 85, 170, 0};
-                grayValue = kXthToGray[pixelValue];
-              }
-            }
-          } else {
-            // 1-bit mode
-            const size_t byteIdx = srcY * srcRowBytes + srcX / 8;
-            const size_t bitIdx = 7 - (srcX % 8);
-            // Bounds check for buffer access
-            if (byteIdx < bitmapSize) {
-              const uint8_t pixelBit = (pageBuffer[byteIdx] >> bitIdx) & 1;
-              // XTC 1-bit polarity: 0=black, 1=white (same as BMP palette)
-              grayValue = pixelBit ? 255 : 0;
-            }
-          }
-
-          graySum += grayValue;
-          totalCount++;
-        }
-      }
-
-      // Calculate average grayscale and quantize to 1-bit with noise dithering
-      uint8_t avgGray = (totalCount > 0) ? static_cast<uint8_t>(graySum / totalCount) : 255;
-
-      // Hash-based noise dithering for 1-bit output
-      uint32_t hash = static_cast<uint32_t>(dstX) * 374761393u + static_cast<uint32_t>(dstY) * 668265263u;
-      hash = (hash ^ (hash >> 13)) * 1274126177u;
-      const int threshold = static_cast<int>(hash >> 24);           // 0-255
-      const int adjustedThreshold = 128 + ((threshold - 128) / 2);  // Range: 64-192
-
-      // Quantize to 1-bit: 0=black, 1=white
-      uint8_t oneBit = (avgGray >= adjustedThreshold) ? 1 : 0;
-
-      // Pack 1-bit value into row buffer (MSB first, 8 pixels per byte)
-      const size_t byteIndex = dstX / 8;
-      const size_t bitOffset = 7 - (dstX % 8);
-      // Bounds check for row buffer access
-      if (byteIndex < rowSize) {
-        if (oneBit) {
-          rowBuffer[byteIndex] |= (1 << bitOffset);  // Set bit for white
-        } else {
-          rowBuffer[byteIndex] &= ~(1 << bitOffset);  // Clear bit for black
-        }
-      }
-    }
-
-    // Write row (already padded to 4-byte boundary by rowSize)
-    if (thumbBmp.write(rowBuffer, rowSize) != rowSize) {
-      thumbBmp.close();
-      Storage.remove(thumbPath.c_str());
-      return false;
-    }
-    yieldDuringThumbnail(rowsSinceYield);
-  }
-  LOG_DBG("XTC", "Generated thumb BMP (%dx%d): %s", thumbWidth, thumbHeight, getThumbBmpPath(height).c_str());
-  return true;
-}
-
-// Low-memory cover thumbnail for 2-bit (XTH) pages: streams the cover's first bit plane
-// column-by-column instead of holding the whole ~104KB page. XTH is column-major (colBytes per
-// column), and the plane-1 bit alone gives a good black/white classification (bit1=1 -> dark).
-// Point-samples one source pixel per thumb pixel (last source column mapping to a thumb column
-// wins). Peak RAM: one source column (~100 B) + the packed 1-bit thumb (~4.5 KB).
-bool Xtc::generateThumbBmpStreamed(int height, const xtc::PageInfo& pageInfo, uint16_t thumbWidth, uint16_t thumbHeight,
-                                   float scale, CancelFn shouldCancel, void* cancelCtx) const {
-  if (thumbWidth == 0 || thumbHeight == 0 || pageInfo.width == 0 || pageInfo.height == 0) return false;
-  if (shouldCancel && shouldCancel(cancelCtx)) return false;
-
-  const size_t colBytes = (static_cast<size_t>(pageInfo.height) + 7) / 8;
-  const size_t planeSize = (static_cast<size_t>(pageInfo.width) * pageInfo.height + 7) / 8;
-  const uint32_t rowSize = (static_cast<uint32_t>(thumbWidth) + 31) / 32 * 4;
-  const uint32_t scaleInv_fp = static_cast<uint32_t>(65536.0f / scale);
-  const int cropX = std::max(0, (static_cast<int>(pageInfo.width * scale) - thumbWidth) / 2);
-  const int cropY = std::max(0, (static_cast<int>(pageInfo.height * scale) - thumbHeight) / 2);
-
-  auto thumb = makeUniqueNoThrow<uint8_t[]>(static_cast<size_t>(rowSize) * thumbHeight);
-  auto colBuf = makeUniqueNoThrow<uint8_t[]>(colBytes);
-  if (!thumb || !colBuf) {
-    LOG_ERR("XTC", "Streaming thumb OOM (thumb=%lu, col=%lu)", static_cast<unsigned long>(rowSize) * thumbHeight,
-            static_cast<unsigned long>(colBytes));
-    return false;
-  }
-  memset(thumb.get(), 0xFF, static_cast<size_t>(rowSize) * thumbHeight);  // all white (bit set)
-
-  size_t colFill = 0;
-  uint32_t colIndex = 0;
-  const xtc::XtcError streamResult = const_cast<Xtc*>(this)->loadPageStreaming(
-      0,
-      [&](const uint8_t* data, size_t size, size_t offset) {
-        for (size_t i = 0; i < size; i++) {
-          if (offset + i >= planeSize) return;  // plane 1 only; ignore plane 2
-          if (colIndex >= pageInfo.width) return;
-          colBuf[colFill++] = data[i];
-          if (colFill < colBytes) continue;
-          colFill = 0;
-          // Column colIndex holds source x = width-1-colIndex (XTH scans right-to-left).
-          const uint32_t srcX = pageInfo.width - 1 - colIndex;
-          const int dstX = static_cast<int>(srcX * scale) - cropX;
-          if (dstX < 0 || dstX >= thumbWidth) {
-            colIndex++;
-            continue;
-          }
-          const size_t dstByte = dstX / 8;
-          const uint8_t dstMask = static_cast<uint8_t>(1 << (7 - (dstX % 8)));
-          for (uint16_t dstY = 0; dstY < thumbHeight; dstY++) {
-            uint32_t srcY = (static_cast<uint32_t>(dstY + cropY) * scaleInv_fp) >> 16;
-            if (srcY >= pageInfo.height) srcY = pageInfo.height - 1;
-            const uint8_t bit1 = (colBuf[srcY / 8] >> (7 - (srcY % 8))) & 1;
-            uint8_t* cell = &thumb[static_cast<size_t>(dstY) * rowSize + dstByte];
-            if (bit1)
-              *cell &= ~dstMask;  // dark -> black (clear)
-            else
-              *cell |= dstMask;  // light -> white (set); overwrite so last column wins
-          }
-          colIndex++;
-        }
-      },
-      4096, shouldCancel, cancelCtx);
-  if (streamResult != xtc::XtcError::OK || (shouldCancel && shouldCancel(cancelCtx))) return false;
-
-  HalFile thumbBmp;
-  if (!Storage.openFileForWrite("XTC", getThumbBmpPath(height), thumbBmp)) {
-    LOG_ERR("XTC", "Failed to create streaming thumb BMP file");
-    return false;
-  }
-  BmpHeader bmpHeader;
-  createBmpHeader(&bmpHeader, thumbWidth, thumbHeight, BmpRowOrder::TopDown);
-  const size_t pixelsSize = static_cast<size_t>(rowSize) * thumbHeight;
-  if (thumbBmp.write(reinterpret_cast<const uint8_t*>(&bmpHeader), sizeof(bmpHeader)) != sizeof(bmpHeader) ||
-      thumbBmp.write(thumb.get(), pixelsSize) != pixelsSize) {
-    thumbBmp.close();
-    Storage.remove(getThumbBmpPath(height).c_str());
-    return false;
-  }
-  LOG_DBG("XTC", "Generated streaming thumb BMP (%dx%d): %s", thumbWidth, thumbHeight, getThumbBmpPath(height).c_str());
   return true;
 }
 
