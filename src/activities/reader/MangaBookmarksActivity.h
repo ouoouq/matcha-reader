@@ -5,36 +5,39 @@
 #include <vector>
 
 #include "../../BookmarkEntry.h"
-#include "../Activity.h"
-#include "util/ButtonNavigator.h"
+#include "activities/UiListActivity.h"
+#include "components/OptionPopup.h"
 
-// Manga bookmark list. Unlike EpubReaderBookmarksActivity, a manga bookmark's
-// position is a plain page index (computedChapterProgress) -- there's no
-// spine/xpath to resolve, so "open" just returns that page number directly.
-class MangaBookmarksActivity final : public Activity {
+// Page-based bookmarks return a zero-based page index, not a spine/xpath.
+class MangaBookmarksActivity final : public UiListActivity {
   std::string bookPath;
   std::vector<manga::TocEntry> tocEntries;
-  ButtonNavigator buttonNavigator;
-  int selectorIndex = 0;
-  std::vector<BookmarkEntry> bookmarks;
-  int confirmingDelete = 0;  // 0 = hide dialog, 1 = show dialog, 2 = allow confirmation to delete
+  // The page reader stays on the activity stack while this list is open.
+  std::vector<BookmarkEntry>& bookmarks;
+  OptionPopup confirmPopup;
+  bool firstPaint_ = true;
+  char rowSubtitle[256]{};
+
+  int listCount() const override { return static_cast<int>(bookmarks.size()); }
+  void buildScreen(UiScreen& screen) override;
+  void drawChrome() override;
+  void activateIndex(int index) override;
+  void onRowLongPress(int index) override;
+  bool handleCustomInput() override;
+  bool handleButtons() override;
+  void onBackButton() override { finishCancelled(); }
+
+  static void provideRow(void* ctx, uint16_t index, freeink::ui::ListItem& item);
+  void showDeleteConfirmation(int index);
+  void deleteBookmark(int index);
 
  public:
   explicit MangaBookmarksActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string bookPath,
-                                  std::vector<manga::TocEntry> tocEntries)
-      : Activity("MangaBookmarks", renderer, mappedInput),
+                                  std::vector<manga::TocEntry> tocEntries, std::vector<BookmarkEntry>& bookmarks)
+      : UiListActivity("MangaBookmarks", renderer, mappedInput, /*wantsTouchLongPress=*/true),
         bookPath(std::move(bookPath)),
-        tocEntries(std::move(tocEntries)) {}
+        tocEntries(std::move(tocEntries)),
+        bookmarks(bookmarks) {}
   void onEnter() override;
-  void loop() override;
   void render(RenderLock&&) override;
-
- private:
-  // Scrubs the manga page's gray charge on the first paint; see the .cpp.
-  bool firstPaint_ = true;
-  // Calculate the vertical space to reserve for button hints based on orientation
-  static int getGutterBottom(const GfxRenderer& renderer);
-
-  // Calculate the height available for the bookmark list based on orientation
-  static int getListHeight(const GfxRenderer& renderer);
 };

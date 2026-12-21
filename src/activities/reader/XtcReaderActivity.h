@@ -12,6 +12,7 @@
 
 #include <atomic>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -20,6 +21,10 @@
 
 class XtcReaderActivity final : public PagedReaderActivity {
   std::shared_ptr<Xtc> xtc;
+  // Last explicit jump's origin; ordinary page turns leave it unchanged.
+  std::optional<uint32_t> jumpOrigin;
+
+  void goToPage(uint32_t page) override;
 
   void launchMenu() override;
   void onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction action);

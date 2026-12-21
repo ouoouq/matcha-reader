@@ -136,17 +136,29 @@ bool PagedReaderActivity::handlePagedMenuAction(const EpubReaderMenuActivity::Me
       toggleBookmark();
       requestUpdate();
       return true;
-    case MenuAction::BOOKMARKS:
+    case MenuAction::BOOKMARKS: {
       if (!hasBook()) return true;
-      startActivityForResult(std::make_unique<MangaBookmarksActivity>(renderer, mappedInput, positionKey(), chapters()),
-                             [this](const ActivityResult& result) {
-                               if (!result.isCancelled && hasBook()) {
-                                 const uint32_t target = std::get<PageResult>(result.data).page;
-                                 if (target < pageCount()) goToPage(target);
-                               }
-                               requestUpdate();
-                             });
+      auto list = makeUniqueNoThrow<MangaBookmarksActivity>(renderer, mappedInput, positionKey(), chapters(),
+                                                            cachedBookmarks);
+      if (!list) {
+        LOG_ERR("PRA", "OOM: bookmark list");
+        requestUpdate();
+        return true;
+      }
+      startActivityForResult(std::move(list), [this](const ActivityResult& result) {
+        if (hasBook()) {
+          RenderLock lock(*this);
+          // The list edits cachedBookmarks directly, even when it closes without a page jump.
+          updateBookmarkFlag();
+          if (!result.isCancelled) {
+            const auto* page = std::get_if<PageResult>(&result.data);
+            if (page && page->page < pageCount()) goToPage(page->page);
+          }
+        }
+        requestUpdate();
+      });
       return true;
+    }
     case MenuAction::SCREENSHOT:
       pendingScreenshot = true;
       requestUpdate();

@@ -150,7 +150,9 @@ A wallpaper over the page you were reading. The book shows through. See [Guide �
 
 ### Also in this fork
 
-- Jump Back and Recent Pages: after a jump (to a chapter, a percentage, a bookmark or a clipping, or with Chapter Skip), the reader menu shows **Jump Back** under Select Chapter, with the percentage it leads to; choose it again to undo. **Recent Pages** lists the last places you read, as "Chapter · Page 3 · 21:14" (the page within the chapter). In the full-screen menu and the toolbar's More panel; kept through sleep. Books, not manga or XTC
+- Jump Back and Recent Pages (text books): after a jump (to a chapter, a percentage, a bookmark or a clipping, or with Chapter Skip), the reader menu shows **Jump Back** under Select Chapter, with the percentage it leads to; choose it again to undo. **Recent Pages** lists the last places you read, as "Chapter · Page 3 · 21:14" (the page within the chapter). In the full-screen menu and the toolbar's More panel; kept through sleep. Recent Pages is not available for manga or XTC.
+- XTC and manga: tap a bookmark to open its page; hold it (or hold Confirm on a button device) to confirm deletion.
+- XTC: after jumping to a bookmark, chapter or percentage, the reader menu shows **Jump Back** with the original page number. Choosing it again toggles back to the other position. XTC Jump Back is kept while the reader is open.
 - Clippings and highlights work in vertical text too
 - Translate the selected text from the touch selection bar
 - Optimize EPUB on upload: splits single-file novels into chapters and fits images to the screen

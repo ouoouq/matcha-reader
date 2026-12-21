@@ -1157,7 +1157,7 @@ presses stops at the end of a chapter.
 
 To jump a whole chapter with a long press, open **Settings → Controls → Front buttons** (or **Side buttons**) and set **Page turn long press** to **Chapter Skip**. It is off by default.
 
-With it on, hold **Right** (or **Side Down**) for about a second to go to the next chapter. Hold **Left** (or **Side Up**) to go back to the start of the chapter, and hold again to reach the previous one. If you skip by mistake, **Jump Back** in the reader menu returns you, and **Recent Pages** lists the places before that.
+With it on, hold **Right** (or **Side Down**) for about a second to go to the next chapter. Hold **Left** (or **Side Up**) to go back to the start of the chapter, and hold again to reach the previous one. In text books, if you skip by mistake, **Jump Back** in the reader menu returns you, and **Recent Pages** lists the places before that.
 
 You can also pick any chapter from the **[Reader Menu](#5-reader-menu)**.
 
@@ -1240,8 +1240,8 @@ The menu shows these entries, top to bottom. Some only appear when they apply to
 
 | Entry | What it does |
 | ----- | ------------ |
-| **Jump Back** | Shown after you jump: to a chapter, a percentage, a bookmark, a clipping, or with Chapter Skip. Returns to the place you left; the value shows the book percentage it leads to. Choose it again to undo. Kept through sleep and when you reopen the book. |
-| **Recent Pages** | Shown in books once you have read in more than one place. Opens a list of the last places you read, newest first, with the chapter, the page within it and the time you were there: "第二夜 · Page 3 · 21:14", "Yesterday" or a date for older ones (no time when the clock is not set). Turning pages keeps one place; a jump, a link, a sync or reopening the book somewhere else starts a new one, and a place you leave within a few seconds without turning a page is not kept. Choose a place to go back; **Jump Back** then returns to where you were. Kept through sleep and when you reopen the book. Also in the toolbar's **More** panel. |
+| **Jump Back** | Returns to the place you left; choose it again to undo. In text books it follows jumps to chapters, percentages, bookmarks, clippings or Chapter Skip, shows a percentage, and is kept through sleep and reopening. In XTC it follows jumps to chapters, percentages or bookmarks, shows a page number, and is kept while the reader is open. Not available for manga. |
+| **Recent Pages** | Shown in text books, not XTC or manga, once you have read in more than one place. Opens a list of the last places you read, newest first, with the chapter, the page within it and the time you were there: "第二夜 · Page 3 · 21:14", "Yesterday" or a date for older ones (no time when the clock is not set). Turning pages keeps one place; a jump, a link, a sync or reopening the book somewhere else starts a new one, and a place you leave within a few seconds without turning a page is not kept. Choose a place to go back; **Jump Back** then returns to where you were. Kept through sleep and when you reopen the book. Also in the toolbar's **More** panel. |
 | **Select Chapter** | Opens the table of contents (see [5.1](#51-chapter-selection)). |
 | **Links and footnotes** | Opens the footnote panel. Shown when the chapter has footnotes. |
 | **Word Lookup** | Looks up words in Japanese and Chinese books (see [§6](#6-language-learning-features)). |
@@ -1290,9 +1290,11 @@ A bookmark saves your place so you can come back to it later.
 
 **To add a bookmark**, choose **Toggle Bookmark** in the Reader Menu. A short message says **Bookmark Added.** Choosing it again on the same page removes the bookmark. With the **Toolbar** menu style, tap the bookmark on the dock's chapter line instead. On button-only devices you can also hold **Confirm**, if **Menu long press** is set to **Bookmark** (see [System Navigation](#system-navigation)).
 
-**To open a bookmark**, choose **Bookmarks** in the Reader Menu, highlight one and press **Confirm**.
+**To open a bookmark**, choose **Bookmarks** in the Reader Menu, then tap a row or highlight one and press **Confirm**.
 
-**To rename or delete a bookmark**, hold **Confirm** on it for about a second (on a touch device, press and hold the row). Choose **Rename** or **Delete**. Delete asks you to confirm first.
+**To rename or delete a bookmark in a text book**, hold **Confirm** on it for about a second (on a touch device, press and hold the row). Choose **Rename** or **Delete**. Delete asks you to confirm first.
+
+In XTC and manga, holding a bookmark opens the delete confirmation directly; choose **Cancel** to keep it or **Delete** to remove it. In XTC, **Jump Back** in the Reader Menu returns to the page you were reading before opening a bookmark.
 
 ### 5.3 Clippings and Highlights
 

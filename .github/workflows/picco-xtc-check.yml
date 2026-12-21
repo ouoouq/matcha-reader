@@ -1,0 +1,75 @@
+name: PICCO XTC bookmark verification
+
+on:
+  push:
+    branches:
+      - fix/xtc-bookmarks-picco-2.1.0
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  picco:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PIO_ENV: picco-gh_release
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "latest"
+          enable-cache: false
+
+      - name: Install PlatformIO Core
+        run: |
+          uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.2.0.post1.zip
+          # platform-espressif32's builder/main.py imports these unconditionally; its own
+          # penv bootstrap (builder/penv_setup.py) is supposed to install them automatically
+          # but isn't picking them up reliably in this runner image, so pin them explicitly.
+          uv pip install --system -U "littlefs-python>=0.16.0" "fatfs-ng>=0.1.14" "pyyaml>=6.0.2" \
+            "rich-click>=1.8.6" "zopfli>=0.2.2" "intelhex>=2.3.0" "rich>=14.0.0" "urllib3<2" \
+            "cryptography>=45.0.3" "certifi>=2025.8.3" "ecdsa>=0.19.1" "bitstring>=4.3.1" \
+            "reedsolo>=1.5.3,<1.8" "esp-idf-size>=2.0.0" "esp-coredump>=1.14.0"
+
+      - name: Cache PlatformIO packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio620s4111-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+          restore-keys: pio620s4111-${{ runner.os }}-
+
+      - name: Pin the Core inside the platform's penv
+        run: |
+          set -euo pipefail
+          # platform-espressif32 runs the second stage of a custom_sdkconfig build through the
+          # PlatformIO Core in its own penv, which penv_setup.py installs with --upgrade. Pin it to
+          # the Core above so both use the platform's tool-scons 4.11.1. Two Cores with different
+          # SCons pins swap ~/.platformio/packages/tool-scons under a running build
+          # ("No module named 'SCons.Tool.FortranCommon'").
+          pio pkg install -e "$PIO_ENV"
+          penv_python="$HOME/.platformio/penv/bin/python"
+          test -x "$penv_python" || { echo "No penv Python at $penv_python"; exit 1; }
+          uv pip install --python "$penv_python" "pioarduino==6.2.0.post1"
+          "$penv_python" -c "import platformio; print('penv Core', platformio.VERSION)"
+
+      - name: Host bookmark regression
+        run: python test/test_xtc_bookmark_navigation.py
+
+      - name: Build PICCO test firmware
+        run: pio run -e "$PIO_ENV" -j1
+
+      - name: Upload PICCO test firmware
+        uses: actions/upload-artifact@v6
+        with:
+          name: picco-2.1.0-xtc-bookmarks-test
+          path: .pio/build/picco-gh_release/firmware.bin
+          if-no-files-found: error

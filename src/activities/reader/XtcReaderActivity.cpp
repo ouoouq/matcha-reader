@@ -16,6 +16,7 @@
 #include <Memory.h>
 
 #include <algorithm>
+#include <cstdio>
 
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
@@ -45,6 +46,7 @@ bool XtcReaderActivity::loadBook() {
 }
 
 void XtcReaderActivity::onReaderEnter() {
+  jumpOrigin.reset();
   // Press-driven entry leaves a release pending; release/touch-driven entry does not.
   ignoreNextConfirmRelease = mappedInput.isPressed(MappedInputManager::Button::Confirm);
   xtc->setupCacheDir();
@@ -159,6 +161,13 @@ std::vector<manga::TocEntry> XtcReaderActivity::chapters() const {
   return list;
 }
 
+void XtcReaderActivity::goToPage(const uint32_t page) {
+  RenderLock lock(*this);
+  if (page >= pageCount() || page == currentPage) return;
+  if (currentPage < pageCount()) jumpOrigin = currentPage;
+  PagedReaderActivity::goToPage(page);
+}
+
 void XtcReaderActivity::launchMenu() {
   if (!xtc) return;
   // Free the ~50KB page buffer while the menu is on top: the reader doesn't render underneath a
@@ -174,14 +183,23 @@ void XtcReaderActivity::launchMenu() {
   const int bookProgressPercent = totalPages > 0 ? static_cast<int>((currentPage + 1) * 100 / totalPages) : 0;
   const bool hasChapters = xtc->hasChapters() && !xtc->getChapters().empty();
 
-  // imageReaderMinimal=true builds the compact XTC menu (chapter-if-present, Go-to-page,
-  // bookmarks, screenshot, clear cache). hasFootnotes is repurposed as "has chapters" there.
+  char jumpBackTarget[24]{};
+  const bool hasJumpBack = jumpOrigin && *jumpOrigin < pageCount() && *jumpOrigin != currentPage;
+  if (hasJumpBack) {
+    snprintf(jumpBackTarget, sizeof(jumpBackTarget), tr(STR_PAGE_NUMBER_FORMAT), static_cast<int>(*jumpOrigin) + 1);
+  }
+
+  // hasFootnotes is repurposed as "has chapters" in the compact XTC menu.
   startActivityForResult(
       std::make_unique<EpubReaderMenuActivity>(renderer, mappedInput, xtc->getTitle(), curPage, totalPages,
                                                bookProgressPercent, SETTINGS.orientation, /*hasFootnotes=*/hasChapters,
                                                /*hasBookmarks=*/!cachedBookmarks.empty(), /*hasWordLookup=*/false,
                                                /*verticalEnabled=*/false, /*furiganaEnabled=*/true,
-                                               /*hasPageText=*/false, /*imageReaderMinimal=*/true),
+                                               /*hasPageText=*/false, /*imageReaderMinimal=*/true,
+                                               /*mangaMode=*/false, /*hideGenericLookup=*/false,
+                                               /*showPanelsOnlyToggle=*/false, /*panelsOnlyEnabled=*/false,
+                                               /*scrubOnEnter=*/false, /*hasClippings=*/false,
+                                               hasJumpBack ? jumpBackTarget : nullptr),
       [this](const ActivityResult& result) {
         if (!result.isCancelled) {
           const auto& menu = std::get<MenuResult>(result.data);
@@ -194,6 +212,10 @@ void XtcReaderActivity::launchMenu() {
 void XtcReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction action) {
   if (handlePagedMenuAction(action)) return;
   switch (action) {
+    case EpubReaderMenuActivity::MenuAction::JUMP_BACK:
+      if (jumpOrigin) goToPage(*jumpOrigin);
+      requestUpdate();
+      return;
     case EpubReaderMenuActivity::MenuAction::DELETE_CACHE: {
       if (xtc) {
         const std::string cachePath = xtc->getCachePath();

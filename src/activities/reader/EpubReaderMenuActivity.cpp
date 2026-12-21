@@ -90,6 +90,7 @@ std::vector<EpubReaderMenuActivity::MenuItem> EpubReaderMenuActivity::buildMenuI
   // sync and clear-cache apply. hasFootnotes is repurposed as "has chapters" in this mode.
   if (imageReaderMinimal) {
     if (hasFootnotes) items.push_back({MenuAction::SELECT_CHAPTER, StrId::STR_SELECT_CHAPTER});
+    if (hasJumpBack) items.push_back({MenuAction::JUMP_BACK, StrId::STR_JUMP_BACK});
     items.push_back({MenuAction::GO_TO_PERCENT, StrId::STR_GO_TO_PERCENT});
     items.push_back({MenuAction::TOGGLE_BOOKMARK, StrId::STR_TOGGLE_BOOKMARK});
     if (hasBookmarks) items.push_back({MenuAction::BOOKMARKS, StrId::STR_BOOKMARKS});
