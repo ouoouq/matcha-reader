@@ -22,10 +22,10 @@ struct ThumbnailGeometry {
   ThumbnailGeometry(uint32_t sw, uint32_t sh, uint32_t w, uint32_t h)
       : sourceX(0), sourceY(0), sourceWidth(sw), sourceHeight(sh), width(w), height(h) {
     if (sw * h > sh * w) {
-      sourceWidth = std::max(1u, sh * w / h);
+      sourceWidth = std::max<uint32_t>(1u, sh * w / h);
       sourceX = (sw - sourceWidth) / 2;
     } else {
-      sourceHeight = std::max(1u, sw * h / w);
+      sourceHeight = std::max<uint32_t>(1u, sw * h / w);
       sourceY = (sh - sourceHeight) / 2;
     }
   }
