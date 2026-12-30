@@ -96,6 +96,8 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
   void openSearch();
   void refreshReadDates();
   void refreshGrid();
+  void prepareReadings();
+  bool reorderAfterMetadata = false;
 
   // Shelves (the header menu's entries)
   struct ShelfInfo {

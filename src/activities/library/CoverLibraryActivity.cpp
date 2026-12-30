@@ -11,6 +11,8 @@
 #include <JpegToBmpConverter.h>
 #include <LibraryBuilder.h>
 #include <LibraryText.h>
+#include <JapaneseReading.h>
+#include <LibraryFormat.h>
 #include <MangaPanel.h>
 #include <Memory.h>
 #include <PngToBmpConverter.h>
@@ -21,12 +23,15 @@
 #include <cstdio>
 #include <iterator>
 #include <memory>
+#include <cstring>
+#include <optional>
 
 #include "HapticFeedback.h"
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
 #include "ReadingStatsStore.h"
 #include "activities/util/KeyboardEntryActivity.h"
+#include "activities/util/ReadingPreparationActivity.h"
 #include "SdCardFontSystem.h"
 #include "components/BookActionsMenu.h"
 #include "components/CoverCache.h"
@@ -37,6 +42,7 @@
 #include "components/icons/cover.h"
 #include "fontIds.h"
 #include "util/BookProgress.h"
+#include "util/JapaneseReadingEdit.h"
 #include "util/StringUtils.h"
 
 namespace {
@@ -160,13 +166,25 @@ void CoverLibraryActivity::buildGridItems() {
   gridItems.reserve(recentBooks.size());
   const std::string needle = library::fold(searchQuery);
   const std::string kana = library::fold(library::romajiToKana(searchQuery));
+  const bool byReading = bookSort == BookSort::Title || bookSort == BookSort::Author;
+  std::optional<library::JapaneseReading> reading;
+  if (byReading || !searchQuery.empty()) reading.emplace();
+  HalMemory::PsramBuffer keys;
+  if (byReading && reading->available() && HalMemory::hasPsram() &&
+      recentBooks.size() <= library::CLIX_MAX_RECORDS) {
+    keys = HalMemory::allocatePsram(recentBooks.size() * library::READING_KEY_BYTES);
+  }
   for (int i = 0; i < static_cast<int>(recentBooks.size()); i++) {
     const RecentBook& book = recentBooks[i];
+    const auto hash = library::clixPathHash(book.path.data(), book.path.size());
     if (!searchQuery.empty()) {
       const std::string title = library::fold(book.title);
       const std::string author = library::fold(book.author);
       if (!library::matchesQuery(title, needle) && !library::matchesQuery(author, needle) &&
-          !library::matchesQuery(title, kana) && !library::matchesQuery(author, kana)) continue;
+          !library::matchesQuery(title, kana) && !library::matchesQuery(author, kana) &&
+          (!reading->available() ||
+           (!library::matchesQuery(reading->reading(hash, library::ReadingField::Title, book.title), kana) &&
+            !library::matchesQuery(reading->reading(hash, library::ReadingField::Author, book.author), kana)))) continue;
     }
     if (bookSort == BookSort::Original && searchQuery.empty() && !book.series.empty()) {
       const auto stack = std::find_if(gridItems.begin(), gridItems.end(), [this, &book](const GridItem& item) {
@@ -180,11 +198,17 @@ void CoverLibraryActivity::buildGridItems() {
         continue;
       }
     }
+    if (keys) {
+      const bool author = bookSort == BookSort::Author;
+      const auto key = reading->reading(hash, author ? library::ReadingField::Author : library::ReadingField::Title,
+                                        author ? book.author : book.title);
+      library::copyReadingKey(reinterpret_cast<char*>(keys.get()) + i * library::READING_KEY_BYTES, key);
+    }
     gridItems.push_back(GridItem{i, 1});
   }
 
   if (bookSort != BookSort::Original) {
-    std::sort(gridItems.begin(), gridItems.end(), [this](const GridItem& a, const GridItem& b) {
+    std::sort(gridItems.begin(), gridItems.end(), [this, &keys](const GridItem& a, const GridItem& b) {
       const auto& x = recentBooks[a.bookIdx];
       const auto& y = recentBooks[b.bookIdx];
       if (bookSort == BookSort::Read) {
@@ -193,6 +217,14 @@ void CoverLibraryActivity::buildGridItems() {
         return a.bookIdx < b.bookIdx;
       }
       if (bookSort == BookSort::Added && x.addedTime != y.addedTime) return x.addedTime > y.addedTime;
+      if (keys) {
+        const char* base = reinterpret_cast<const char*>(keys.get());
+        const char* xKey = base + a.bookIdx * library::READING_KEY_BYTES;
+        const char* yKey = base + b.bookIdx * library::READING_KEY_BYTES;
+        if (bookSort == BookSort::Author && (*xKey == 0) != (*yKey == 0)) return *xKey != 0;
+        const int cmp = strcmp(xKey, yKey);
+        if (cmp != 0) return cmp < 0;
+      }
       if (bookSort == BookSort::Author) {
         if (x.author.empty() != y.author.empty()) return !x.author.empty();
         const int author = library::compareBookText(x.author, y.author);
@@ -392,10 +424,7 @@ bool CoverLibraryActivity::stepLibraryScan() {
           changed = true;
         }
         if (textChanged && (bookSort == BookSort::Title || bookSort == BookSort::Author || !searchQuery.empty())) {
-          buildGridItems();
-          contentIndex = std::min(contentIndex, static_cast<int>(gridItems.size()));
-          scrollRow = std::min(scrollRow, maxScrollRow(gridContentHeight()));
-          holdStartContentIndex_ = -1;
+          reorderAfterMetadata = true;
         }
         if (changed && shelvesLoaded) loadShelves();
         if (changed || refreshCover) {
@@ -612,6 +641,12 @@ bool CoverLibraryActivity::stepLibraryScan() {
   // never compete for heap, and save the cover results before the long pass starts.
   if (coverWorker_.busy()) return false;
   if (!scan_.coverPassSaved) {
+    if (reorderAfterMetadata) {
+      RenderLock lock(*this);
+      refreshGrid();
+      reorderAfterMetadata = false;
+      requestUpdate();
+    }
     finishLibraryScan();
     scan_.coverPassSaved = true;
   }
@@ -1050,6 +1085,7 @@ void CoverLibraryActivity::refreshReadDates() {
 
 void CoverLibraryActivity::refreshGrid() {
   buildGridItems();
+  reorderAfterMetadata = false;
   contentIndex = 0;
   scrollRow = 0;
   lastRendered.valid = false;
@@ -1096,28 +1132,53 @@ void CoverLibraryActivity::openSearch() {
   });
 }
 
+void CoverLibraryActivity::prepareReadings() {
+  coverWorker_.stop();
+  auto activity = makeUniqueNoThrow<ReadingPreparationActivity>(renderer, mappedInput, recentBooks.size(),
+    [this](size_t pos, uint64_t& hash, std::string& title, std::string& author) {
+      if (pos >= recentBooks.size()) return false;
+      const auto& book = recentBooks[pos];
+      hash = library::clixPathHash(book.path.data(), book.path.size());
+      title = book.title;
+      author = book.author;
+      return true;
+    });
+  if (!activity) { coverWorker_.start("LibraryCover"); return; }
+  confirmPressSeen_ = false;
+  startActivityForResult(std::move(activity), [this](const ActivityResult&) {
+    RenderLock lock(*this);
+    if (detailOpen()) closeDetail();
+    refreshGrid();
+    confirmPressSeen_ = false;
+    coverWorker_.start("LibraryCover");
+    requestUpdate();
+  });
+}
+
 void CoverLibraryActivity::openShelfMenu() {
   if (!shelvesLoaded) loadShelves();
   std::vector<std::string> options;
-  options.reserve(shelves.size() + 4);
+  options.reserve(shelves.size() + 5);
   options.emplace_back(tr(STR_LIBRARY_SORT));
   options.emplace_back(tr(STR_LIBRARY_SEARCH));
   options.emplace_back(tr(STR_LIBRARY_CLEAR_SEARCH));
   options.emplace_back(tr(STR_LIBRARY_ALL_BOOKS));
+  options.emplace_back(tr(STR_JAPANESE_PREPARE));
   std::transform(shelves.begin(), shelves.end(), std::back_inserter(options),
                  [](const auto& shelf) { return shelf.folderName; });
-  const int current = openShelfIndex >= 0 ? openShelfIndex + 4 : 3;
+  const int current = openShelfIndex >= 0 ? openShelfIndex + 5 : 3;
   optionPopup.show(StrId::STR_TAB_SHELVES, std::move(options), current, [this](const int choice) {
     if (choice == 0) { showSortMenu(); return; }
     if (choice == 1) { openSearch(); return; }
+    if (choice == 4) { prepareReadings(); return; }
     if (choice == 2 || choice == 3) {
       RenderLock lock(*this);
       if (detailOpen()) closeDetail();
       searchQuery.clear();
       searchHeading.clear();
       refreshGrid();
-    } else if (choice - 4 != openShelfIndex) {
-      openShelf(choice - 4);
+    } else if (choice - 5 != openShelfIndex) {
+      openShelf(choice - 5);
     }
     requestUpdate();
   });
@@ -1568,6 +1629,9 @@ void CoverLibraryActivity::showBookActions(const std::string& path, const std::s
                                           ? shelves[openShelfIndex].folderPath
                                           : std::string();
   const std::string seriesName = openSeriesName;
+  const auto book = std::find_if(recentBooks.begin(), recentBooks.end(),
+                                 [&path](const RecentBook& entry) { return entry.path == path; });
+  const std::string author = book == recentBooks.end() ? "" : book->author;
   BookActionsMenu::show(optionPopup, *this, renderer, mappedInput, path, title, percent,
                         [this, openShelfFolder, seriesName, path](const bool deleted) {
                           // Either way the frame underneath is stale; a delete also drops a book
@@ -1600,6 +1664,19 @@ void CoverLibraryActivity::showBookActions(const std::string& path, const std::s
                             if (shelfContentIndex >= count) shelfContentIndex = count > 0 ? count - 1 : 0;
                           }
                           requestUpdate();
+                        }, [this, path, title, author] {
+                          showReadingEditor(optionPopup, *this, renderer, mappedInput, path, title, author,
+                            [this] { coverWorker_.stop(); confirmPressSeen_ = false; },
+                            [this](bool saved) {
+                              coverWorker_.start("LibraryCover");
+                              confirmPressSeen_ = false;
+                              RenderLock lock(*this);
+                              if (saved) {
+                                if (detailOpen()) closeDetail();
+                                refreshGrid();
+                              }
+                              lastRendered.valid = false;
+                            });
                         });
   requestUpdate();
 }

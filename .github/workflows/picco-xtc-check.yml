@@ -70,12 +70,44 @@ jobs:
       - name: Host Japanese library search regression
         run: python test/test_library_japanese_search.py
 
+      - name: Host Japanese IME and reading regression
+        run: python test/test_japanese_ime.py
+
       - name: Build PICCO test firmware
         run: pio run -e "$PIO_ENV" -j1
 
       - name: Upload PICCO test firmware
         uses: actions/upload-artifact@v6
         with:
-          name: picco-2.1.0-library-search-sort-test
+          name: picco-2.1.0-japanese-ime-test
           path: .pio/build/picco-gh_release/firmware.bin
+          if-no-files-found: error
+
+  japanese_dictionary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Build downloadable Japanese dictionary
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Some automated releases may update only one dataset.
+          tag=$(gh api 'repos/scriptin/jmdict-simplified/releases?per_page=20' --jq '
+            first(.[] | select(.draft | not) | .tag_name as $tag |
+              select(any(.assets[]; .name == ("jmdict-eng-" + $tag + ".json.zip")) and
+                     any(.assets[]; .name == ("jmnedict-all-" + $tag + ".json.zip"))) | .tag_name)')
+          test -n "$tag" && test "$tag" != null
+          mkdir -p downloads
+          gh release download "$tag" --repo scriptin/jmdict-simplified --pattern "jmdict-eng-${tag}.json.zip" --pattern "jmnedict-all-${tag}.json.zip" --dir downloads
+          python scripts/build_japanese_ime.py --jmdict "downloads/jmdict-eng-${tag}.json.zip" --jmnedict "downloads/jmnedict-all-${tag}.json.zip" --out dictionary/dictionaries/jp --tag "$tag"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: picco-japanese-dictionary
+          path: dictionary/
           if-no-files-found: error

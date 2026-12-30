@@ -7,12 +7,15 @@
 #include <I18n.h>
 #include <LibraryBuilder.h>
 #include <LibraryText.h>
+#include <JapaneseReading.h>
+#include <HalMemory.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <Utf8.h>
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
@@ -21,6 +24,7 @@
 #include "SdCardFontSystem.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
+#include "activities/util/ReadingPreparationActivity.h"
 #include "components/HomeTabBar.h"
 #include "components/LibraryTabs.h"
 #include "components/UIScale.h"
@@ -29,6 +33,7 @@
 #include "components/icons/listIcons.h"
 #include "fontIds.h"
 #include "util/BookCacheUtils.h"
+#include "util/JapaneseReadingEdit.h"
 
 namespace fui = freeink::ui;
 
@@ -278,10 +283,8 @@ void LibraryListActivity::activateIndex(const int index) {
 bool LibraryListActivity::deleteEligible() const { return !groupsCollapsed && (!query.empty() || !groupable()); }
 
 void LibraryListActivity::onRowLongPress(const int index) {
-  if (isRecentSort(sortOrder)) {
+  if (isRecentSort(sortOrder) || deleteEligible()) {
     showRecentBookOptions(index);
-  } else if (deleteEligible()) {
-    promptDeleteBook(index);
   } else if (!groupsCollapsed && groupable()) {
     collapseGroups(index);
   } else {
@@ -297,17 +300,18 @@ void LibraryListActivity::showRecentBookOptions(const int entry) {
 
   std::string path;
   std::string title;
+  std::string author;
   const bool isStoreRow = entry < pinnedCount();
   if (isStoreRow) {
     const RecentBook* book = storeBook(entry);
     if (!book) return;
     path = book->path;
     title = book->title;
+    author = book->author;
   } else {
     if (!index.isOpen()) return;
     const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(rowFor(entry)));
     library::ClixRecord record{};
-    std::string author;
     if (ordinal == 0xFFFF || !index.readRecord(ordinal, record) || !index.readPath(record, path) ||
         !rowTextFor(entry, title, author)) {
       LOG_ERR("LIB", "cannot resolve Recent row %d", entry);
@@ -315,12 +319,30 @@ void LibraryListActivity::showRecentBookOptions(const int entry) {
     }
   }
 
-  const char* STORE_OPTIONS[] = {tr(STR_OPEN), tr(STR_REMOVE_FROM_RECENTS), tr(STR_DELETE), tr(STR_LIBRARY_REBUILD)};
-  const char* INDEX_OPTIONS[] = {tr(STR_OPEN), tr(STR_DELETE), tr(STR_LIBRARY_REBUILD)};
+  const char* STORE_OPTIONS[] = {tr(STR_OPEN), tr(STR_REMOVE_FROM_RECENTS), tr(STR_DELETE), tr(STR_LIBRARY_REBUILD), tr(STR_EDIT_READING), tr(STR_JAPANESE_PREPARE)};
+  const char* INDEX_OPTIONS[] = {tr(STR_OPEN), tr(STR_DELETE), tr(STR_LIBRARY_REBUILD), tr(STR_EDIT_READING), tr(STR_JAPANESE_PREPARE)};
   app.clearTapFlash();
-  optionPopup.show(tr(STR_LIBRARY), title.c_str(), isStoreRow ? STORE_OPTIONS : INDEX_OPTIONS, isStoreRow ? 4 : 3, 0,
-                   [this, path, title, isStoreRow](const int choice) {
+  optionPopup.show(tr(STR_LIBRARY), title.c_str(), isStoreRow ? STORE_OPTIONS : INDEX_OPTIONS, isStoreRow ? 6 : 5, 0,
+                   [this, path, title, author, isStoreRow](const int choice) {
                      swallowHeldReleases();
+                     if (choice == (isStoreRow ? 5 : 4)) {
+                       prepareReadings();
+                       return;
+                     }
+                     if (choice == (isStoreRow ? 4 : 3)) {
+                       showReadingEditor(optionPopup, *this, renderer, mappedInput, path, title, author, {},
+                         [this](bool saved) {
+                           RenderLock lock(*this);
+                           swallowHeldReleases();
+                           if (saved) {
+                             applyFilter(true);
+                             auto& nav = activeNav();
+                             nav.selected = 0;
+                             nav.top = 0;
+                           }
+                         });
+                       return;
+                     }
                      switch (choice) {
                        case 0:
                          openBookByPath(path);
@@ -474,6 +496,31 @@ void LibraryListActivity::promptDeleteBookByPath(const std::string& path, const 
   });
 }
 
+void LibraryListActivity::prepareReadings() {
+  if (!index.isOpen()) return;
+  auto activity = makeUniqueNoThrow<ReadingPreparationActivity>(renderer, mappedInput, index.bookCount(),
+    [this](size_t pos, uint64_t& hash, std::string& title, std::string& author) {
+      library::ClixRecord record{};
+      if (!index.readRecord(static_cast<uint16_t>(pos), record) || !index.readPathHash(record, hash)) return false;
+      if (!index.readTitle(record, title) || title.empty()) {
+        title.clear();
+        if (!index.readName(record, title)) title.clear();
+      }
+      if (!index.readAuthor(record, author)) author.clear();
+      return true;
+    });
+  if (!activity) return;
+  startActivityForResult(std::move(activity), [this](const ActivityResult&) {
+    RenderLock lock(*this);
+    swallowHeldReleases();
+    applyFilter(true);
+    auto& nav = activeNav();
+    nav.selected = 0;
+    nav.top = 0;
+    requestUpdate();
+  });
+}
+
 void LibraryListActivity::openSearch() {
   app.clearTapFlash();
   // No key filtering here on purpose. Greying out the letters that lead nowhere
@@ -586,7 +633,10 @@ int LibraryListActivity::rowFor(const int entry) const {
 bool LibraryListActivity::groupable() const { return !degraded && !isRecentSort(sortOrder) && bookRowCount() > 0; }
 
 uint32_t LibraryListActivity::titleInitialFor(const int entry) {
-  const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(rowFor(entry)));
+  const uint16_t row = static_cast<uint16_t>(rowFor(entry));
+  if (readingInitials && row < index.bookCount())
+    return reinterpret_cast<const uint32_t*>(readingInitials.get())[row];
+  const uint16_t ordinal = index.ordinalForRow(sortOrder, row);
   library::ClixRecord record{};
   if (ordinal == 0xFFFF || !index.readRecord(ordinal, record)) return 0;
   return library::foldedGroupInitial(std::string_view(record.fold, record.foldLen));
@@ -669,8 +719,92 @@ void LibraryListActivity::restoreExpandedList() {
 // Read dates are temporary keys; keep only the 16-bit row permutation.
 void LibraryListActivity::buildReadOrder() {
   readRows.reset();
-  if (activeTabIndex != RECENT_TAB || index.bookCount() == 0) return;
+  readingInitials.reset();
   const uint16_t count = index.bookCount();
+  if (count == 0) return;
+  if ((activeTabIndex == TITLE_TAB || activeTabIndex == AUTHOR_TAB) && HalMemory::hasPsram()) {
+    library::JapaneseReading reading;
+    if (!reading.available()) return;
+    const bool author = isAuthorSort(sortOrder);
+    auto keys = HalMemory::allocatePsram(count * library::READING_KEY_BYTES);
+    auto rows = makeUniqueNoThrow<uint16_t[]>(count);
+    auto initials = author ? HalMemory::PsramBuffer{} : HalMemory::allocatePsram(count * sizeof(uint32_t));
+    if (!keys || !rows || (!author && !initials)) {
+      LOG_ERR("LIB", "OOM: pronunciation order; using original order");
+      return;
+    }
+    char* base = reinterpret_cast<char*>(keys.get());
+    auto* groupKeys = reinterpret_cast<uint32_t*>(initials.get());
+    std::string value;
+    std::string groupAuthor;
+    std::string groupReading;
+    uint16_t groupStart = 0;
+    bool groupActive = false;
+    // The indexed author rows already form groups. Pick a shared reading for
+    // each group, preferring a complete kana reading over unresolved kanji.
+    // This keeps the original CrossPoint author groups contiguous even when
+    // preparation was interrupted or only one book has a manual correction.
+    const auto finishGroup = [&](uint16_t end) {
+      if (!groupActive) return;
+      for (uint16_t row = groupStart; row < end; ++row)
+        library::copyReadingKey(base + row * library::READING_KEY_BYTES, groupReading);
+      groupActive = false;
+    };
+    for (uint16_t row = 0; row < count; ++row) {
+      rows[row] = row;
+      char* key = base + row * library::READING_KEY_BYTES;
+      key[0] = 0;
+      if (groupKeys) groupKeys[row] = 0;
+      library::ClixRecord record{};
+      uint64_t hash = 0;
+      const uint16_t ordinal = index.ordinalForRow(sortOrder, row);
+      if (ordinal == 0xFFFF || !index.readRecord(ordinal, record) || !index.readPathHash(record, hash)) {
+        finishGroup(row);
+        continue;
+      }
+      value.clear();
+      if (author) {
+        if (!index.readAuthor(record, value)) value.clear();
+      } else if (!index.readTitle(record, value) || value.empty()) {
+        value.clear();
+        if (!index.readName(record, value)) value.clear();
+      }
+      auto pronunciation = reading.reading(hash, author ? library::ReadingField::Author : library::ReadingField::Title, value);
+      if (author && pronunciation == library::fold(value) &&
+          std::all_of(pronunciation.begin(), pronunciation.end(), [](unsigned char c) { return c < 128; }))
+        pronunciation = library::surnameKey(value);
+      if (author) {
+        if (!groupActive || groupAuthor != value) {
+          finishGroup(row);
+          groupActive = true;
+          groupStart = row;
+          groupAuthor = value;
+          groupReading = pronunciation;
+        } else {
+          const bool currentHan = library::hasKanji(groupReading);
+          const bool candidateHan = library::hasKanji(pronunciation);
+          if ((currentHan && !candidateHan) || (currentHan == candidateHan && pronunciation < groupReading))
+            groupReading = pronunciation;
+        }
+      } else {
+        library::copyReadingKey(key, pronunciation);
+        groupKeys[row] = library::foldedGroupInitial(pronunciation);
+      }
+    }
+    finishGroup(count);
+    const bool desc = isDescending(sortOrder);
+    std::sort(rows.get(), rows.get() + count, [base, author, desc](uint16_t a, uint16_t b) {
+      const char* x = base + a * library::READING_KEY_BYTES;
+      const char* y = base + b * library::READING_KEY_BYTES;
+      if (author && (*x == 0) != (*y == 0)) return desc ? *x == 0 : *y == 0;
+      const int cmp = strcmp(x, y);
+      return cmp == 0 ? a < b : (desc ? cmp > 0 : cmp < 0);
+    });
+    readRows = std::move(rows);
+    readingInitials = std::move(initials);
+    return;
+  }
+  if (activeTabIndex != RECENT_TAB) return;
   struct DateKey {
     uint64_t pathHash;
     int32_t day;
@@ -749,6 +883,7 @@ void LibraryListActivity::applyFilter(const bool rebuildReadOrder) {
   }
 
   uint16_t matchCount = 0;
+  library::JapaneseReading reading;
   std::string author;
   std::string title;
   for (int pos = 0; pos < total; pos++) {
@@ -762,13 +897,16 @@ void LibraryListActivity::applyFilter(const bool rebuildReadOrder) {
     }
     const std::string titleFold = library::fold(title);
     author.clear();
-    if (index.readAuthor(record, author))
-      author = library::fold(author);
-    else
-      author.clear();
-    if (library::matchesQuery(titleFold, needle) || library::matchesQuery(author, needle) ||
-        library::matchesQuery(titleFold, kana) || library::matchesQuery(author, kana))
-      matches[matchCount++] = row;
+    if (!index.readAuthor(record, author)) author.clear();
+    const std::string authorFold = library::fold(author);
+    bool matched = library::matchesQuery(titleFold, needle) || library::matchesQuery(authorFold, needle) ||
+                   library::matchesQuery(titleFold, kana) || library::matchesQuery(authorFold, kana);
+    uint64_t hash = 0;
+    if (!matched && reading.available() && index.readPathHash(record, hash)) {
+      matched = library::matchesQuery(reading.reading(hash, library::ReadingField::Title, title), kana) ||
+                library::matchesQuery(reading.reading(hash, library::ReadingField::Author, author), kana);
+    }
+    if (matched) matches[matchCount++] = row;
   }
   filtered = std::move(matches);
   filteredCount = matchCount;
@@ -890,10 +1028,8 @@ bool LibraryListActivity::handleButtons() {
       // Nothing to hold on a bar slot, and the row selection underneath is not where the cursor is.
     } else if (tabsFocused()) {
       if (!degraded) toggleSortDirection();
-    } else if (isRecentSort(sortOrder)) {
-      showRecentBookOptions(selectedEntry());
-    } else if (deleteEligible()) {
-      if (count > 0) promptDeleteBook(selectedEntry());
+    } else if (isRecentSort(sortOrder) || deleteEligible()) {
+      if (count > 0) showRecentBookOptions(selectedEntry());
     } else if (!groupsCollapsed && groupable()) {
       collapseGroups(selectedEntry());
     } else {
@@ -1209,10 +1345,8 @@ void LibraryListActivity::drawHoldHelp() const {
   const char* help = nullptr;
   if (tabsFocused() && !degraded)
     help = tr(STR_LIBRARY_HOLD_SORT);
-  else if (!tabsFocused() && isRecentSort(sortOrder) && listCount() > 0)
+  else if (!tabsFocused() && (isRecentSort(sortOrder) || deleteEligible()) && listCount() > 0)
     help = tr(STR_LIBRARY_HOLD_OPTIONS);  // recent rows: hold opens the row menu
-  else if (!tabsFocused() && deleteEligible() && listCount() > 0)
-    help = tr(STR_HOLD_OPEN_TO_DELETE);
   else if (!tabsFocused() && groupable())
     help = tr(STR_LIBRARY_HOLD_GROUPS);
   if (!help) return;

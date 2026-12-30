@@ -946,3 +946,13 @@ STR_LIBRARY_TAB_READ: "Last read"
 STR_LIBRARY_TAB_ADDED: "Added"
 STR_LIBRARY_SEARCH_ROMAJI: "Search titles/authors (romaji OK)"
 STR_LIBRARY_CLEAR_SEARCH: "Clear search"
+
+STR_JAPANESE_CONVERT: "Conversion candidates"
+STR_EDIT_READING: "Edit pronunciation"
+STR_TITLE_READING: "Title reading (empty = automatic)"
+STR_AUTHOR_READING: "Author reading (empty = automatic)"
+STR_READING_SAVE_FAILED: "Could not save reading. Use kana or romaji and check the SD card."
+
+STR_JAPANESE_PREPARE: "Prepare Japanese readings"
+STR_JAPANESE_DICT_MISSING: "Japanese dictionary missing"
+STR_JAPANESE_PREPARE_CANCEL: "Tap screen or Back to stop"

@@ -5,6 +5,8 @@
 #include <HalGPIO.h>
 #include <I18n.h>
 #include <LibraryText.h>
+#include <JapaneseReading.h>
+#include <Memory.h>
 
 #include <algorithm>
 #include <cstring>
@@ -114,15 +116,15 @@ const fui::KeyboardKey URL_SNIP_BOTTOM[] = {UKS("abc", fui::KeyKind::Mode, fui::
                                             UK15("Del", fui::KeyKind::Delete, fui::QWERTY_KEY_BACKSPACE),
                                             UKS("OK", fui::KeyKind::Ok, fui::QWERTY_KEY_ENTER, 2)};
 
-// Search keeps the familiar QWERTY rows and adds an explicit romaji conversion key.
+// Search keeps QWERTY; あ and 変換 are fixed Japanese input key symbols in every UI language.
 const fui::KeyboardKey SEARCH_BOTTOM[] = {UKS("?123", fui::KeyKind::Mode, fui::QWERTY_KEY_MODE, 2),
-    UKW(" ", " ", ' ', 3), UKW("あ", nullptr, 2100, 2),
+    UKW(" ", " ", ' ', 2), UKW("あ", nullptr, 2100, 2), UKW("変換", nullptr, 2101, 2),
     UKS("OK", fui::KeyKind::Ok, fui::QWERTY_KEY_ENTER, 2)};
 const fui::KeyboardRow SEARCH_ROWS[] = {
-    {URL_NUM_ROW, 10, 0}, {URL_ROW1, 10, 0}, {URL_ROW2, 9, 1}, {URL_ROW3, 9, 0}, {SEARCH_BOTTOM, 4, 0}};
+    {URL_NUM_ROW, 10, 0}, {URL_ROW1, 10, 0}, {URL_ROW2, 9, 1}, {URL_ROW3, 9, 0}, {SEARCH_BOTTOM, 5, 0}};
 const fui::KeyboardRow SEARCH_SHIFT_ROWS[] = {
     {URL_NUM_ROW, 10, 0}, {URL_SHIFT_ROW1, 10, 0}, {URL_SHIFT_ROW2, 9, 1},
-    {URL_SHIFT_ROW3, 9, 0}, {SEARCH_BOTTOM, 4, 0}};
+    {URL_SHIFT_ROW3, 9, 0}, {SEARCH_BOTTOM, 5, 0}};
 const fui::KeyboardLayout SEARCH_LAYOUT{SEARCH_ROWS, 5};
 const fui::KeyboardLayout SEARCH_SHIFT_LAYOUT{SEARCH_SHIFT_ROWS, 5};
 
@@ -348,6 +350,28 @@ bool KeyboardEntryActivity::activateValue(const int16_t value, const bool longPr
       cursorPos = text.size();
       return true;
     }
+    case KANJI_CONVERT_KEY: {
+      if (longPress || text.empty()) return false;
+      // Convert the current space-delimited word, leaving earlier words intact.
+      const size_t split = text.find_last_of(' ');
+      const size_t start = split == std::string::npos ? 0 : split + 1;
+      auto candidates = library::kanjiCandidates(std::string_view(text).substr(start));
+      if (candidates.empty()) return false;
+      RenderLock lock(*this);
+      if (!conversionPopup) conversionPopup = makeUniqueNoThrow<OptionPopup>();
+      if (!conversionPopup) return false;
+      conversionPopup->show(StrId::STR_JAPANESE_CONVERT, std::move(candidates), 0, [this, start](int choice) {
+        RenderLock lock(*this);
+        const std::string value = conversionPopup->optionLabel(choice);
+        if (!maxLength || start + value.size() <= maxLength) {
+          text.replace(start, std::string::npos, value);
+          cursorPos = text.size();
+        }
+        touchRouter.reset();
+      });
+      touchRouter.reset();
+      return true;
+    }
     case URL_PANEL_KEY:
       delPressCount = 0;
       hintVisible = false;
@@ -570,6 +594,7 @@ fui::Rect KeyboardEntryActivity::keyboardRect() const {
 }
 
 void KeyboardEntryActivity::loop() {
+  if (conversionPopup && conversionPopup->handleInput(mappedInput, [this] { requestUpdate(); })) return;
   int tx = 0;
   int ty = 0;
 
@@ -768,6 +793,7 @@ void KeyboardEntryActivity::loop() {
 }
 
 void KeyboardEntryActivity::render(RenderLock&&) {
+  if (conversionPopup && conversionPopup->processRender(renderer, mappedInput)) return;
   renderer.clearScreen();
 
   const auto pageWidth = renderer.getScreenWidth();

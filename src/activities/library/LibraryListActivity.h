@@ -1,6 +1,7 @@
 #pragma once
 
 #include <LibraryIndexFile.h>
+#include <HalMemory.h>
 
 #include <cstdint>
 #include <memory>
@@ -91,6 +92,7 @@ class LibraryListActivity final : public UiTabListActivity {
   void resetAfterRebuild();
   // Recent-row long-press menu: open / remove from recents / delete / rebuild.
   void showRecentBookOptions(int entry);
+  void prepareReadings();
   void promptRemoveRecentBook(const std::string& path, const std::string& title);
   // Long-press delete owns the gesture where grouping does not apply: the
   // Recent sort, degraded lists, and any active search result.
@@ -161,6 +163,8 @@ class LibraryListActivity final : public UiTabListActivity {
   void refreshOverlap();
   void buildReadOrder();
   std::unique_ptr<uint16_t[]> readRows;
+  // Indexed by the original title-sort row, not screen position.
+  HalMemory::PsramBuffer readingInitials;
 
   library::LibraryIndexFile index;
   int activeTabIndex = 0;

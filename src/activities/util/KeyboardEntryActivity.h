@@ -9,6 +9,7 @@
 
 #include "activities/Activity.h"
 #include "util/ButtonNavigator.h"
+#include "components/OptionPopup.h"
 
 enum class InputType { Text, Password, Url, LibrarySearch };
 
@@ -41,6 +42,7 @@ class KeyboardEntryActivity : public Activity {
   bool passwordVisible = false;
 
   ButtonNavigator buttonNavigator;
+  std::unique_ptr<OptionPopup> conversionPopup;
 
   // Keyboard layers. The letter/symbol layers come from the SDK's builtin
   // layouts (with the always-visible number row); the URL layers are
@@ -146,4 +148,5 @@ class KeyboardEntryActivity : public Activity {
   // App-specific key id: toggles the URL snippet panel (URL fields only).
   static constexpr int16_t URL_PANEL_KEY = -3;
   static constexpr int16_t KANA_CONVERT_KEY = 2100;
+  static constexpr int16_t KANJI_CONVERT_KEY = 2101;
 };
