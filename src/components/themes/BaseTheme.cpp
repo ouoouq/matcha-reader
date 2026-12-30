@@ -1153,6 +1153,11 @@ void BaseTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
 
 int BaseTheme::getMenuRowHeight(const GfxRenderer&) const { return UITheme::getInstance().getMetrics().menuRowHeight; }
 
+HomeMenuPage BaseTheme::getHomeMenuPage(const GfxRenderer& renderer, Rect, int buttonCount, int) const {
+  const int height = getMenuRowHeight(renderer);
+  return HomeMenuPage::unpaged(buttonCount, height, height + UITheme::getInstance().getMetrics().menuSpacing);
+}
+
 void BaseTheme::drawButtonMenu(GfxRenderer& renderer, Rect rect, int buttonCount, int selectedIndex,
                                const std::function<std::string(int index)>& buttonLabel,
                                const std::function<UIIcon(int index)>& rowIcon) const {

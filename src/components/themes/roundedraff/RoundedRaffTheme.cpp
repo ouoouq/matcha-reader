@@ -183,6 +183,12 @@ int RoundedRaffTheme::getMenuRowHeight(const GfxRenderer& renderer) const {
   return renderer.getLineHeight(kTitleFontId) + 20;  // 10px top + 10px bottom
 }
 
+HomeMenuPage RoundedRaffTheme::getHomeMenuPage(const GfxRenderer& renderer, Rect rect, int buttonCount,
+                                               int selectedIndex) const {
+  const int height = getMenuRowHeight(renderer);
+  return HomeMenuPage::paged(buttonCount, selectedIndex, rect.height, height, height + kSelectableRowGap);
+}
+
 void RoundedRaffTheme::drawButtonMenu(GfxRenderer& renderer, Rect rect, int buttonCount, int selectedIndex,
                                       const std::function<std::string(int index)>& buttonLabel,
                                       const std::function<UIIcon(int index)>& rowIcon) const {
@@ -190,17 +196,15 @@ void RoundedRaffTheme::drawButtonMenu(GfxRenderer& renderer, Rect rect, int butt
   const bool prewarmed = prewarmRows(renderer, kTitleFontId, 1 << EpdFontFamily::BOLD, 0, buttonCount, buttonLabel);
   const int sidePadding = RoundedRaffMetrics::values.contentSidePadding;
   const int rowX = rect.x + sidePadding;
-  const int rowHeight = getMenuRowHeight(renderer);  // shared with HomeActivity's touch grid
-  const int rowGap = kSelectableRowGap;
-  const int rowStep = rowHeight + rowGap;
-  const int pageItems = std::max(1, rect.height / rowStep);
-  const int safeSelectedIndex = std::max(0, selectedIndex);
-  const int pageStartIndex = (safeSelectedIndex / pageItems) * pageItems;
+  const auto page = getHomeMenuPage(renderer, rect, buttonCount, selectedIndex);
+  const int rowHeight = page.rowHeight;
+  const int rowStep = page.rowStep;
+  const int pageStartIndex = page.firstIndex;
   const int menuTop = rect.y;
   const int textLineHeight = renderer.getLineHeight(kTitleFontId);
   const int menuMaxWidth = std::max(0, rect.width - sidePadding * 2);
 
-  for (int i = pageStartIndex; i < buttonCount && i < pageStartIndex + pageItems; ++i) {
+  for (int i = pageStartIndex; i < pageStartIndex + page.visibleCount; ++i) {
     const std::string label = buttonLabel(i);
     const int rowY = menuTop + (i - pageStartIndex) * rowStep;
     constexpr int kRowPaddingX = 40;  // 20px L/R
@@ -220,7 +224,7 @@ void RoundedRaffTheme::drawButtonMenu(GfxRenderer& renderer, Rect rect, int butt
     }
   }
 
-  drawScrollBar(renderer, rect, buttonCount, pageStartIndex, pageItems);
+  drawScrollBar(renderer, rect, buttonCount, pageStartIndex, page.capacity);
   if (prewarmed) releaseRowPrewarm(renderer);
 }
 

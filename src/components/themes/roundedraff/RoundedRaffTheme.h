@@ -101,6 +101,7 @@ class RoundedRaffTheme : public BaseTheme {
                            int selectorIndex, bool& coverRendered, bool& coverBufferStored, bool& bufferRestored,
                            std::function<bool()> storeCoverBuffer, int progressPercent = -1) const override;
   int getMenuRowHeight(const GfxRenderer& renderer) const override;
+  HomeMenuPage getHomeMenuPage(const GfxRenderer& renderer, Rect rect, int buttonCount, int selectedIndex) const override;
   void drawButtonMenu(GfxRenderer& renderer, Rect rect, int buttonCount, int selectedIndex,
                       const std::function<std::string(int index)>& buttonLabel,
                       const std::function<UIIcon(int index)>& rowIcon) const override;

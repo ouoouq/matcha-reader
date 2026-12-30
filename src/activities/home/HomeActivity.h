@@ -46,6 +46,10 @@ class HomeActivity final : public Activity {
   // tick) arrives with selectorIndex unchanged and falls through to the full render naturally.
   bool lastRenderValid = false;
   int lastSelectorIndex = 0;
+  // The menu-relative selection used for the frame actually sent to the panel.
+  // A navigation event can change selectorIndex before that frame is redrawn.
+  static constexpr int MENU_NOT_RENDERED = -2;
+  std::atomic<int> renderedMenuSelected{MENU_NOT_RENDERED};
   bool hasOpdsServers = false;
   bool hasPlugins = false;
   // The home "library" slot (index 2) shows Plugins while the plugin system is

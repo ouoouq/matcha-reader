@@ -294,6 +294,7 @@ void HomeActivity::onEnter() {
   coverScanIndex_ = 0;
   recentsLoaded = false;
   backPressSeen = false;
+  renderedMenuSelected.store(MENU_NOT_RENDERED);
   coverWorker_.start("HomeCover");
 
   hasOpdsServers = OPDS_STORE.hasServers();
@@ -553,21 +554,25 @@ void HomeActivity::loop() {
   const int menuTop = metrics.homeTopPadding + metrics.homeCoverTileHeight + metrics.homeMenuTopOffset;
   const int renderedMenuCount =
       menuCount - (metrics.homeContinueReadingInMenu ? 0 : static_cast<int>(recentBooks.size()));
-  int menuRow = -1;
-  // Row height from the theme, not the metrics table: RoundedRaff draws
-  // font-derived rows and the touch grid must match the visuals exactly.
-  const int menuRowHeight = GUI.getMenuRowHeight(renderer);
-  const auto menuTouch = mappedInput.rowTouch(menuRow, menuTop, menuRowHeight + metrics.menuSpacing, renderedMenuCount,
-                                              0, INT32_MAX, menuRowHeight);
-  if (menuTouch != MappedInputManager::RowTouch::None) {
-    const int touchedIndex =
-        metrics.homeContinueReadingInMenu ? menuRow : menuRow + static_cast<int>(recentBooks.size());
-    if (menuTouch != MappedInputManager::RowTouch::Down) {  // no touch-down highlight, as above
-      selectorIndex = touchedIndex;
-      haptic_feedback::touchAction();
-      activateSelection();
+  const int displayedSelection = renderedMenuSelected.load();
+  if (displayedSelection != MENU_NOT_RENDERED) {
+    const Rect menuRect{content.x, menuTop, content.width,
+                        renderer.getScreenHeight() - menuTop - metrics.buttonHintsHeight};
+    const auto page = GUI.getHomeMenuPage(renderer, menuRect, renderedMenuCount, displayedSelection);
+    int menuRow = -1;
+    const auto menuTouch =
+        mappedInput.rowTouch(menuRow, menuTop, page.rowStep, page.visibleCount, 0, INT32_MAX, page.rowHeight);
+    if (menuTouch != MappedInputManager::RowTouch::None) {
+      const int menuIndex = page.indexForRow(menuRow);
+      if (menuIndex >= 0 && menuTouch != MappedInputManager::RowTouch::Down) {
+        // Map the local row on the displayed page, not the first page or a pending cursor move.
+        selectorIndex =
+            metrics.homeContinueReadingInMenu ? menuIndex : menuIndex + static_cast<int>(recentBooks.size());
+        haptic_feedback::touchAction();
+        activateSelection();
+      }
+      return;
     }
-    return;
   }
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
@@ -636,6 +641,7 @@ void HomeActivity::render(RenderLock&&) {
         [&menuIcons](int index) { return menuIcons[index]; });
     lastSelectorIndex = selectorIndex;
     renderer.displayBuffer();
+    renderedMenuSelected.store(menuSelected);
     return;
   }
 
@@ -707,6 +713,7 @@ void HomeActivity::render(RenderLock&&) {
   // Splashless wake with no retained Quick Resume frame leaves the sleep image on the glass, and a
   // reader leaves its page; only a HALF pass scrubs them, owed until Home is left alone (armScrub).
   renderer.displayBuffer(scrubbing ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
+  renderedMenuSelected.store(menuSelected);
   armScrub();
 }
 

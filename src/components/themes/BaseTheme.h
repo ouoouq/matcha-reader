@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "components/CharCount.h"
+#include "components/themes/HomeMenuPage.h"
 #include "fontIds.h"
 
 class Bitmap;
@@ -284,6 +285,8 @@ class BaseTheme {
   // grid from this, so hit bands always match the visuals (RoundedRaff derives
   // its row height from the font, not the metrics table).
   virtual int getMenuRowHeight(const GfxRenderer& renderer) const;
+  virtual HomeMenuPage getHomeMenuPage(const GfxRenderer& renderer, Rect rect, int buttonCount,
+                                       int selectedIndex) const;
   virtual int getListRowStep(bool hasSubtitle) const;
   virtual int getListPageItems(int contentHeight, bool hasSubtitle) const;
   virtual void drawList(const GfxRenderer& renderer, Rect rect, int itemCount, int selectedIndex,

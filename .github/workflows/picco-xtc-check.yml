@@ -73,13 +73,16 @@ jobs:
       - name: Host Japanese IME and reading regression
         run: python test/test_japanese_ime.py
 
+      - name: Host rounded home menu regression
+        run: python test/test_home_menu_pagination.py
+
       - name: Build PICCO test firmware
         run: pio run -e "$PIO_ENV" -j1
 
       - name: Upload PICCO test firmware
         uses: actions/upload-artifact@v6
         with:
-          name: picco-2.1.0-japanese-ime-test
+          name: picco-2.1.0-rounded-home-menu-fix
           path: .pio/build/picco-gh_release/firmware.bin
           if-no-files-found: error
 
