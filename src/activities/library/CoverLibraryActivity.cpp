@@ -10,6 +10,7 @@
 #include <I18n.h>
 #include <JpegToBmpConverter.h>
 #include <LibraryBuilder.h>
+#include <LibraryText.h>
 #include <MangaPanel.h>
 #include <Memory.h>
 #include <PngToBmpConverter.h>
@@ -24,6 +25,8 @@
 #include "HapticFeedback.h"
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
+#include "ReadingStatsStore.h"
+#include "activities/util/KeyboardEntryActivity.h"
 #include "SdCardFontSystem.h"
 #include "components/BookActionsMenu.h"
 #include "components/CoverCache.h"
@@ -150,12 +153,22 @@ int CoverLibraryActivity::gridIndexAtPoint(const int x, const int y, const int c
 
 int CoverLibraryActivity::getContentItemCount() const { return static_cast<int>(gridItems.size()); }
 
+CoverLibraryActivity::BookSort CoverLibraryActivity::bookSort = BookSort::Original;
+
 void CoverLibraryActivity::buildGridItems() {
   gridItems.clear();
   gridItems.reserve(recentBooks.size());
+  const std::string needle = library::fold(searchQuery);
+  const std::string kana = library::fold(library::romajiToKana(searchQuery));
   for (int i = 0; i < static_cast<int>(recentBooks.size()); i++) {
     const RecentBook& book = recentBooks[i];
-    if (!book.series.empty()) {
+    if (!searchQuery.empty()) {
+      const std::string title = library::fold(book.title);
+      const std::string author = library::fold(book.author);
+      if (!library::matchesQuery(title, needle) && !library::matchesQuery(author, needle) &&
+          !library::matchesQuery(title, kana) && !library::matchesQuery(author, kana)) continue;
+    }
+    if (bookSort == BookSort::Original && searchQuery.empty() && !book.series.empty()) {
       const auto stack = std::find_if(gridItems.begin(), gridItems.end(), [this, &book](const GridItem& item) {
         return recentBooks[item.bookIdx].series == book.series;
       });
@@ -168,6 +181,26 @@ void CoverLibraryActivity::buildGridItems() {
       }
     }
     gridItems.push_back(GridItem{i, 1});
+  }
+
+  if (bookSort != BookSort::Original) {
+    std::sort(gridItems.begin(), gridItems.end(), [this](const GridItem& a, const GridItem& b) {
+      const auto& x = recentBooks[a.bookIdx];
+      const auto& y = recentBooks[b.bookIdx];
+      if (bookSort == BookSort::Read) {
+        if (x.lastReadDay != y.lastReadDay) return x.lastReadDay > y.lastReadDay;
+        // Recents are already at the head, including reads not yet counted in stats.
+        return a.bookIdx < b.bookIdx;
+      }
+      if (bookSort == BookSort::Added && x.addedTime != y.addedTime) return x.addedTime > y.addedTime;
+      if (bookSort == BookSort::Author) {
+        if (x.author.empty() != y.author.empty()) return !x.author.empty();
+        const int author = library::compareBookText(x.author, y.author);
+        if (author != 0) return author < 0;
+      }
+      const int title = library::compareBookText(x.title, y.title);
+      return title != 0 ? title < 0 : x.path < y.path;
+    });
   }
 
   // Each stack's next two volumes by series number, after the front one.
@@ -209,6 +242,7 @@ void CoverLibraryActivity::loadRecentBooks() {
   } else {
     recentBooks = RECENT_BOOKS.getBooks();
   }
+  if (bookSort == BookSort::Read) refreshReadDates();
   buildGridItems();
 }
 
@@ -339,6 +373,7 @@ bool CoverLibraryActivity::stepLibraryScan() {
     }
     const auto publishBook = [this](const RecentBook& book, bool refreshCover = false) {
       bool changed = false;
+      bool textChanged = false;
       RenderLock lock{RenderLock::Try{}};
       if (!lock.held()) return false;
       const auto live = std::find_if(recentBooks.begin(), recentBooks.end(),
@@ -346,15 +381,21 @@ bool CoverLibraryActivity::stepLibraryScan() {
       if (live != recentBooks.end()) {
         if (!book.title.empty() && live->title != book.title) {
           live->title = book.title;
-          changed = true;
+          changed = textChanged = true;
         }
         if (!book.author.empty() && live->author != book.author) {
           live->author = book.author;
-          changed = true;
+          changed = textChanged = true;
         }
         if (!book.coverBmpPath.empty() && live->coverBmpPath != book.coverBmpPath) {
           live->coverBmpPath = book.coverBmpPath;
           changed = true;
+        }
+        if (textChanged && (bookSort == BookSort::Title || bookSort == BookSort::Author || !searchQuery.empty())) {
+          buildGridItems();
+          contentIndex = std::min(contentIndex, static_cast<int>(gridItems.size()));
+          scrollRow = std::min(scrollRow, maxScrollRow(gridContentHeight()));
+          holdStartContentIndex_ = -1;
         }
         if (changed && shelvesLoaded) loadShelves();
         if (changed || refreshCover) {
@@ -625,6 +666,7 @@ bool CoverLibraryActivity::stepSeriesScan() {
   if (series.empty()) return false;
   live->series = std::move(series);
   live->seriesIndex = seriesIndex;
+  if (bookSort != BookSort::Original || !searchQuery.empty()) return false;
   buildGridItems();
   // Stacks just formed can shorten the grid under the cursor.
   contentIndex = std::min(contentIndex, static_cast<int>(gridItems.size()));
@@ -687,6 +729,9 @@ void CoverLibraryActivity::scanDirectoryEntry() {
     const auto cached = std::find_if(recentBooks.begin(), recentBooks.end(),
                                      [&fullPath](const RecentBook& item) { return item.path == fullPath; });
     if (cached != recentBooks.end()) book = *cached;
+    HalFile panels;
+    if (Storage.openFileForRead("LIB", (fullPath + "/panels.idx").c_str(), panels))
+      book.addedTime = panels.modificationTime();
     scan_.results.push_back(std::move(book));
     return;
   }
@@ -702,6 +747,7 @@ void CoverLibraryActivity::scanDirectoryEntry() {
   const auto cached = std::find_if(recentBooks.begin(), recentBooks.end(),
                                    [&fullPath](const RecentBook& item) { return item.path == fullPath; });
   if (cached != recentBooks.end()) book = *cached;
+  book.addedTime = file.modificationTime();
   scan_.results.push_back(std::move(book));
 }
 
@@ -719,7 +765,7 @@ bool CoverLibraryActivity::applyLibraryScan() {
       const auto& fresh = scan_.results[i];
       const auto& old = recentBooks[i];
       if (fresh.path != old.path || fresh.title != old.title || fresh.author != old.author ||
-          fresh.coverBmpPath != old.coverBmpPath) {
+          fresh.coverBmpPath != old.coverBmpPath || fresh.addedTime != old.addedTime) {
         changed = true;
         break;
       }
@@ -727,7 +773,9 @@ bool CoverLibraryActivity::applyLibraryScan() {
   }
 
   recentBooks = std::move(scan_.results);
+  if (bookSort == BookSort::Read) refreshReadDates();
   buildGridItems();
+  contentIndex = std::min(contentIndex, static_cast<int>(gridItems.size()));
   if (changed) {
     markAllProgressPending();
     if (shelvesLoaded) loadShelves();
@@ -981,19 +1029,95 @@ void CoverLibraryActivity::openShelf(const int index) {
   requestUpdate();
 }
 
+void CoverLibraryActivity::refreshReadDates() {
+  ReadingStatsStore::Loaded stats;
+  const auto& recents = RECENT_BOOKS.getBooks();
+  for (auto& book : recentBooks) {
+    book.lastReadDay = 0;
+    if (stats.loaded()) {
+      for (const auto& entry : READING_STATS_STORE.getBooks()) {
+        if (entry.path == book.path) { book.lastReadDay = entry.lastReadDay; break; }
+      }
+    }
+    for (size_t i = 0; i < recents.size(); ++i) {
+      if (recents[i].path == book.path) {
+        book.lastReadDay = INT32_MAX - static_cast<int32_t>(i);
+        break;
+      }
+    }
+  }
+}
+
+void CoverLibraryActivity::refreshGrid() {
+  buildGridItems();
+  contentIndex = 0;
+  scrollRow = 0;
+  lastRendered.valid = false;
+  holdStartContentIndex_ = -1;
+}
+
+void CoverLibraryActivity::showSortMenu() {
+  static constexpr StrId options[] = {StrId::STR_LIBRARY_DEFAULT_ORDER, StrId::STR_LIBRARY_TAB_TITLE,
+      StrId::STR_LIBRARY_TAB_AUTHOR, StrId::STR_LIBRARY_TAB_READ, StrId::STR_LIBRARY_TAB_ADDED};
+  optionPopup.show(StrId::STR_LIBRARY_SORT, options, 5, static_cast<int>(bookSort), [this](int choice) {
+    coverWorker_.requestCancel();
+    RenderLock lock(*this);
+    if (detailOpen()) closeDetail();
+    bookSort = static_cast<BookSort>(choice);
+    if (bookSort == BookSort::Read) {
+      coverWorker_.stop();
+      refreshReadDates();
+      coverWorker_.start("LibraryCover");
+    }
+    refreshGrid();
+    lock.unlock();
+    requestUpdate();
+  });
+  requestUpdate();
+}
+
+void CoverLibraryActivity::openSearch() {
+  auto keyboard = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_LIBRARY_SEARCH_ROMAJI),
+                                                            searchQuery, 144, InputType::LibrarySearch);
+  if (!keyboard) return;
+  coverWorker_.stop();
+  confirmPressSeen_ = false;
+  startActivityForResult(std::move(keyboard), [this](const ActivityResult& result) {
+    confirmPressSeen_ = false;
+    coverWorker_.start("LibraryCover");
+    if (result.isCancelled) return;
+    RenderLock lock(*this);
+    if (detailOpen()) closeDetail();
+    searchQuery = std::get<KeyboardResult>(result.data).text;
+    searchHeading = searchQuery.empty() ? "" : "“" + searchQuery + "”";
+    refreshGrid();
+    lock.unlock();
+    requestUpdate();
+  });
+}
+
 void CoverLibraryActivity::openShelfMenu() {
   if (!shelvesLoaded) loadShelves();
   std::vector<std::string> options;
-  options.reserve(shelves.size() + 1);
+  options.reserve(shelves.size() + 4);
+  options.emplace_back(tr(STR_LIBRARY_SORT));
+  options.emplace_back(tr(STR_LIBRARY_SEARCH));
+  options.emplace_back(tr(STR_LIBRARY_CLEAR_SEARCH));
   options.emplace_back(tr(STR_LIBRARY_ALL_BOOKS));
   std::transform(shelves.begin(), shelves.end(), std::back_inserter(options),
                  [](const auto& shelf) { return shelf.folderName; });
-  const int current = openShelfIndex >= 0 ? openShelfIndex + 1 : 0;
+  const int current = openShelfIndex >= 0 ? openShelfIndex + 4 : 3;
   optionPopup.show(StrId::STR_TAB_SHELVES, std::move(options), current, [this](const int choice) {
-    if (choice == 0) {
+    if (choice == 0) { showSortMenu(); return; }
+    if (choice == 1) { openSearch(); return; }
+    if (choice == 2 || choice == 3) {
+      RenderLock lock(*this);
       if (detailOpen()) closeDetail();
-    } else if (choice - 1 != openShelfIndex) {
-      openShelf(choice - 1);
+      searchQuery.clear();
+      searchHeading.clear();
+      refreshGrid();
+    } else if (choice - 4 != openShelfIndex) {
+      openShelf(choice - 4);
     }
     requestUpdate();
   });
@@ -1334,6 +1458,12 @@ void CoverLibraryActivity::loop() {
         scrollRow = 0;
         selectorVisible = true;
         requestUpdate();
+      } else if (!searchQuery.empty()) {
+        RenderLock lock(*this);
+        searchQuery.clear();
+        searchHeading.clear();
+        refreshGrid();
+        requestUpdate();
       } else {
         onGoHome();
       }
@@ -1575,8 +1705,9 @@ void CoverLibraryActivity::renderBooksTab(int contentTop, int contentHeight) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto pageWidth = renderer.getScreenWidth();
 
-  if (recentBooks.empty()) {
-    renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding, contentTop + 20, tr(STR_NO_RECENT_BOOKS));
+  if (gridItems.empty()) {
+    renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding, contentTop + 20,
+                      searchQuery.empty() ? tr(STR_NO_RECENT_BOOKS) : tr(STR_LIBRARY_NO_RESULTS));
     return;
   }
 
@@ -1852,7 +1983,10 @@ void CoverLibraryActivity::render(RenderLock&&) {
     return;
   }
 
-  GUI.drawMenuHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_LIBRARY_ALL_BOOKS),
+  static constexpr StrId SORT_TITLES[] = {StrId::STR_LIBRARY_ALL_BOOKS, StrId::STR_LIBRARY_TAB_TITLE,
+      StrId::STR_LIBRARY_TAB_AUTHOR, StrId::STR_LIBRARY_TAB_READ, StrId::STR_LIBRARY_TAB_ADDED};
+  GUI.drawMenuHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight},
+                     searchHeading.empty() ? I18N.get(SORT_TITLES[static_cast<int>(bookSort)]) : searchHeading.c_str(),
                      HomeTabBar::showsBackButton(true),
                      contentIndex == 0 && tabFocus < 0 && selectorVisible && ringHeaderButton() < 0, &headerHits,
                      contentIndex == 0 && tabFocus < 0 && selectorVisible && ringHeaderButton() == 0);

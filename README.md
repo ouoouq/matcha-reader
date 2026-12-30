@@ -123,6 +123,8 @@ Read panel by panel, each scaled to the screen, and look up words in the speech 
 
 A cover grid of every book on the card and a tab bar for Home, Library, File Transfer, Insights and Settings. Tap the title (**All books ▾**) to show one folder as a shelf; the folder button at the top right opens Files. Books from the same series (calibre or EPUB 3 series metadata, or a manga's series) stack into one cover with the book count; open the stack to see the volumes in order. Long-press a cover for insights, Mark as Read and Delete. With the CrossPoint sync server, badges show your furthest position on any device. CrossPoint's list view is still there. See [Guide §3.1](USER_GUIDE.md#31-home-screen) and [§3.4](USER_GUIDE.md#34-library-screen).
 
+In this PICCO fork, both Library views offer title, author, last-read and added-file-date ordering and title/author search. In Matcha Covers tap the header and choose **Sort books** or **Search**. The Default sort keeps series stacks; explicit sorts and search show individual volumes. Search accepts romaji (e.g. `neko` matches ねこ and ネコ); tap the あ key to convert the field to hiragana. Kanji are ordered by character, not pronunciation; readings are not inferred from kanji. Added order uses the FAT file date; last read uses the recent list and available reading history.
+
 <p align="center">
   <img src="docs/images/screenshots/tab-home.png" width="150" alt="Home tab: the cover grid">
   <img src="docs/images/screenshots/library.png" width="150" alt="Library tab: All books with the Files button, and a two-book series stack">

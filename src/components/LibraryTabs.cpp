@@ -11,7 +11,7 @@
 namespace LibraryTabs {
 
 namespace {
-constexpr int LIST_FILES_TAB = 3;
+constexpr int LIST_FILES_TAB = 4;
 }  // namespace
 
 bool listView() { return SETTINGS.libraryView == CrossPointSettings::LIBRARY_VIEW_LIST; }
@@ -25,8 +25,8 @@ int filesTab() { return listView() ? LIST_FILES_TAB : Files; }
 
 int bandItems(freeink::ui::TabItem* tabs, const int active) {
   static constexpr StrId COVER_LABELS[] = {StrId::STR_TAB_BOOKS, StrId::STR_TAB_SHELVES, StrId::STR_TAB_FILES};
-  static constexpr StrId LIST_LABELS[] = {StrId::STR_LIBRARY_TAB_RECENT, StrId::STR_LIBRARY_TAB_TITLE,
-                                          StrId::STR_LIBRARY_TAB_AUTHOR, StrId::STR_TAB_FILES};
+  static constexpr StrId LIST_LABELS[] = {StrId::STR_LIBRARY_TAB_READ, StrId::STR_LIBRARY_TAB_TITLE,
+                                          StrId::STR_LIBRARY_TAB_AUTHOR, StrId::STR_LIBRARY_TAB_ADDED, StrId::STR_TAB_FILES};
   const StrId* labels = listView() ? LIST_LABELS : COVER_LABELS;
   const int n = count();
   for (int i = 0; i < n; i++) {

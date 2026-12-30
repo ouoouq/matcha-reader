@@ -116,7 +116,7 @@ class LibraryListActivity final : public UiTabListActivity {
   static void backActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
 
   // Data
-  void applyFilter();
+  void applyFilter(bool rebuildReadOrder = false);
   int bookRowCount() const;
   int rowFor(int entry) const;
   // fileName, when asked for, is the on-card name the row's icon derives from
@@ -159,12 +159,14 @@ class LibraryListActivity final : public UiTabListActivity {
   void resolvePinned();
   // Direction-space translation of the matched rows. Call on sort toggles.
   void refreshOverlap();
+  void buildReadOrder();
+  std::unique_ptr<uint16_t[]> readRows;
 
   library::LibraryIndexFile index;
   int activeTabIndex = 0;
   library::SortOrder sortOrder = library::SortOrder::RecentDesc;
-  // One bit per tab; Recent starts descending (newest first).
-  uint8_t descendingTabs = 1u << 0;
+  // One bit per tab; date tabs start descending (newest first).
+  uint8_t descendingTabs = (1u << 0) | (1u << 3);
   // Set when the walk finished but the sort did not, so the screen can say the
   // order is discovery order rather than silently showing a wrong one.
   bool degraded = false;

@@ -157,6 +157,33 @@ void splitTokens(std::string_view folded, std::string_view* out, size_t maxToken
   }
 }
 
+uint32_t kanaBase(uint32_t cp) {
+  if (cp >= 0x30A1 && cp <= 0x30F6) return cp - 0x60;
+  // Half-width kana in Unicode order (FF66..FF9D).
+  static constexpr uint16_t HALF_WIDTH[] = {
+      0x3092, 0x3041, 0x3043, 0x3045, 0x3047, 0x3049, 0x3083, 0x3085, 0x3087, 0x3063,
+      0x30FC, 0x3042, 0x3044, 0x3046, 0x3048, 0x304A, 0x304B, 0x304D, 0x304F, 0x3051,
+      0x3053, 0x3055, 0x3057, 0x3059, 0x305B, 0x305D, 0x305F, 0x3061, 0x3064, 0x3066,
+      0x3068, 0x306A, 0x306B, 0x306C, 0x306D, 0x306E, 0x306F, 0x3072, 0x3075, 0x3078,
+      0x307B, 0x307E, 0x307F, 0x3080, 0x3081, 0x3082, 0x3084, 0x3086, 0x3088, 0x3089,
+      0x308A, 0x308B, 0x308C, 0x308D, 0x308F, 0x3093};
+  if (cp >= 0xFF66 && cp <= 0xFF9D) return HALF_WIDTH[cp - 0xFF66];
+  return cp;
+}
+
+uint32_t voicedKana(uint32_t cp, uint32_t mark) {
+  const bool voiced = mark == 0x3099 || mark == 0xFF9E;
+  const bool semi = mark == 0x309A || mark == 0xFF9F;
+  if (voiced) {
+    if (cp == 0x3046) return 0x3094;
+    if ((cp >= 0x304B && cp <= 0x3061 && (cp & 1)) || cp == 0x3064 || cp == 0x3066 || cp == 0x3068)
+      return cp + 1;
+  }
+  if ((voiced || semi) && cp >= 0x306F && cp <= 0x307B && (cp - 0x306F) % 3 == 0)
+    return cp + (voiced ? 1 : 2);
+  return cp;
+}
+
 bool isSingleCodepoint(const std::string_view text) {
   if (text.empty()) return false;
   const auto* cursor = reinterpret_cast<const unsigned char*>(text.data());
@@ -186,8 +213,23 @@ std::string fold(const std::string_view text) {
                                : (lead >> 3) == 0x1E ? 4
                                                      : 1;
     if (promised > end - cursor) break;
-    const uint32_t cp = utf8NextCodepoint(&cursor);
+    uint32_t cp = utf8NextCodepoint(&cursor);
     if (cp == 0) break;
+    // Match hira/kata and full-width Latin letters, preserving voiced kana.
+    cp = kanaBase(cp);
+    if (cp >= 0x3041 && cp <= 0x3096 && end - cursor >= 3) {
+      // The only supported marks here are three-byte kana voice marks.
+      const unsigned char* after = cursor;
+      if (*after == 0xE3 || *after == 0xEF) {
+        const uint32_t next = utf8NextCodepoint(&after);
+        const uint32_t composed = voicedKana(cp, next);
+        if (composed != cp) {
+          cp = composed;
+          cursor = after;
+        }
+      }
+    }
+    if (cp >= 0xFF01 && cp <= 0xFF5E) cp -= 0xFEE0;
 
     if (isUnicodeMark(cp)) continue;
 
@@ -199,7 +241,7 @@ std::string fold(const std::string_view text) {
       continue;
     }
 
-    const uint32_t base = stripDiacritics(cp);
+    const uint32_t base = (cp >= 0x3041 && cp <= 0x3096) || cp == 0x30FC ? cp : stripDiacritics(cp);
     if (isAsciiAlnum(base)) {
       if (pendingSpace && !out.empty()) out.push_back(' ');
       pendingSpace = false;
@@ -207,7 +249,7 @@ std::string fold(const std::string_view text) {
       continue;
     }
 
-    if (base >= 0x80 && (isUnicodeLetter(base) || isUnicodeNumber(base))) {
+    if (base >= 0x80 && (isUnicodeLetter(base) || isUnicodeNumber(base) || base == 0x30FC)) {
       if (pendingSpace && !out.empty()) out.push_back(' ');
       pendingSpace = false;
       utf8AppendCodepoint(base, out);
@@ -361,7 +403,16 @@ bool matchesQuery(const std::string_view haystack, const std::string_view needle
     while (qe < needle.size() && !isWordBreak(needle[qe])) qe++;
     const std::string_view word = needle.substr(qs, qe - qs);
 
-    bool found = false;
+    // Japanese words do not normally have spaces between them.
+    bool cjk = false;
+    for (size_t i = 0; i < word.size();) {
+      const uint32_t cp = utf8DecodeAt(word, i);
+      if ((cp >= 0x3041 && cp <= 0x30FF) || (cp >= 0x3400 && cp <= 0x9FFF) || cp >= 0x20000) {
+        cjk = true;
+        break;
+      }
+    }
+    bool found = cjk && haystack.find(word) != std::string_view::npos;
     size_t hs = 0;
     while (hs < haystack.size() && !found) {
       while (hs < haystack.size() && isWordBreak(haystack[hs])) hs++;
@@ -376,6 +427,97 @@ bool matchesQuery(const std::string_view haystack, const std::string_view needle
     qs = qe;
   }
   return true;
+}
+
+int compareBookText(const std::string& a, const std::string& b) {
+  const auto* x = reinterpret_cast<const unsigned char*>(a.c_str());
+  const auto* y = reinterpret_cast<const unsigned char*>(b.c_str());
+  const auto next = [](const unsigned char** p) {
+    uint32_t cp = utf8NextCodepoint(p);
+    cp = kanaBase(cp);
+    if (cp >= 0xFF01 && cp <= 0xFF5E) cp -= 0xFEE0;
+    if (cp >= 'A' && cp <= 'Z') cp += 'a' - 'A';
+    return cp;
+  };
+  while (*x && *y) {
+    const uint32_t cx = next(&x), cy = next(&y);
+    if (cx != cy) return cx < cy ? -1 : 1;
+  }
+  return *x ? 1 : *y ? -1 : 0;
+}
+
+std::string romajiToKana(std::string_view text) {
+  struct Syllable { const char* latin; const char* kana; };
+  static constexpr Syllable TABLE[] = {
+    {"kya", "きゃ"}, {"kyu", "きゅ"}, {"kyo", "きょ"}, {"gya", "ぎゃ"}, {"gyu", "ぎゅ"},
+    {"gyo", "ぎょ"}, {"sha", "しゃ"}, {"shu", "しゅ"}, {"sho", "しょ"}, {"sya", "しゃ"},
+    {"syu", "しゅ"}, {"syo", "しょ"}, {"cha", "ちゃ"}, {"chu", "ちゅ"}, {"cho", "ちょ"},
+    {"tya", "ちゃ"}, {"tyu", "ちゅ"}, {"tyo", "ちょ"}, {"nya", "にゃ"}, {"nyu", "にゅ"},
+    {"nyo", "にょ"}, {"hya", "ひゃ"}, {"hyu", "ひゅ"}, {"hyo", "ひょ"}, {"bya", "びゃ"},
+    {"byu", "びゅ"}, {"byo", "びょ"}, {"pya", "ぴゃ"}, {"pyu", "ぴゅ"}, {"pyo", "ぴょ"},
+    {"mya", "みゃ"}, {"myu", "みゅ"}, {"myo", "みょ"}, {"rya", "りゃ"}, {"ryu", "りゅ"},
+    {"ryo", "りょ"}, {"jya", "じゃ"}, {"jyu", "じゅ"}, {"jyo", "じょ"}, {"zya", "じゃ"},
+    {"zyu", "じゅ"}, {"zyo", "じょ"}, {"shi", "し"}, {"chi", "ち"}, {"tsu", "つ"},
+    {"dya", "ぢゃ"}, {"dyu", "ぢゅ"}, {"dyo", "ぢょ"}, {"ja", "じゃ"}, {"ju", "じゅ"},
+    {"jo", "じょ"}, {"fa", "ふぁ"}, {"fi", "ふぃ"}, {"fe", "ふぇ"}, {"fo", "ふぉ"},
+    {"va", "ゔぁ"}, {"vi", "ゔぃ"}, {"vu", "ゔ"}, {"ve", "ゔぇ"}, {"vo", "ゔぉ"},
+    {"xtu", "っ"}, {"ltu", "っ"}, {"xa", "ぁ"}, {"xi", "ぃ"}, {"xu", "ぅ"},
+    {"xe", "ぇ"}, {"xo", "ぉ"}, {"ya", "や"}, {"yu", "ゆ"}, {"yo", "よ"},
+    {"wa", "わ"}, {"wo", "を"}, {"wi", "うぃ"}, {"we", "うぇ"}, {"fu", "ふ"},
+    {"ka", "か"}, {"ki", "き"}, {"ku", "く"}, {"ke", "け"}, {"ko", "こ"},
+    {"ga", "が"}, {"gi", "ぎ"}, {"gu", "ぐ"}, {"ge", "げ"}, {"go", "ご"},
+    {"sa", "さ"}, {"si", "し"}, {"su", "す"}, {"se", "せ"}, {"so", "そ"},
+    {"za", "ざ"}, {"zi", "じ"}, {"zu", "ず"}, {"ze", "ぜ"}, {"zo", "ぞ"},
+    {"ta", "た"}, {"ti", "ち"}, {"tu", "つ"}, {"te", "て"}, {"to", "と"},
+    {"da", "だ"}, {"di", "ぢ"}, {"du", "づ"}, {"de", "で"}, {"do", "ど"},
+    {"na", "な"}, {"ni", "に"}, {"nu", "ぬ"}, {"ne", "ね"}, {"no", "の"},
+    {"ha", "は"}, {"hi", "ひ"}, {"hu", "ふ"}, {"he", "へ"}, {"ho", "ほ"},
+    {"ba", "ば"}, {"bi", "び"}, {"bu", "ぶ"}, {"be", "べ"}, {"bo", "ぼ"},
+    {"pa", "ぱ"}, {"pi", "ぴ"}, {"pu", "ぷ"}, {"pe", "ぺ"}, {"po", "ぽ"},
+    {"ma", "ま"}, {"mi", "み"}, {"mu", "む"}, {"me", "め"}, {"mo", "も"},
+    {"ra", "ら"}, {"ri", "り"}, {"ru", "る"}, {"re", "れ"}, {"ro", "ろ"},
+    {"ji", "じ"}, {"a", "あ"}, {"i", "い"}, {"u", "う"}, {"e", "え"},
+    {"o", "お"},
+  };
+  std::string out;
+  out.reserve(text.size());
+  const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 'a' - 'A') : c; };
+  const auto vowel = [](char c) { return c == 'a' || c == 'i' || c == 'u' || c == 'e' || c == 'o'; };
+  for (size_t i = 0; i < text.size();) {
+    const char c = lower(text[i]);
+    const char next = i + 1 < text.size() ? lower(text[i + 1]) : '\0';
+    if (c == 'n' && (next == 'n' || next == '\'' || (!vowel(next) && next != 'y'))) {
+      out += "ん";
+      i += next == '\'' || (next == 'n' && (i + 2 == text.size() ||
+                            (!vowel(lower(text[i + 2])) && lower(text[i + 2]) != 'y'))) ? 2 : 1;
+      continue;
+    }
+    if (c == 't' && next == 'c' && i + 2 < text.size() && lower(text[i + 2]) == 'h') {
+      out += "っ";
+      ++i;
+      continue;
+    }
+    if (c >= 'a' && c <= 'z' && c != 'n' && !vowel(c) && c == next) {
+      out += "っ";
+      ++i;
+      continue;
+    }
+    bool matched = false;
+    for (const auto& entry : TABLE) {
+      size_t j = 0;
+      while (entry.latin[j] && i + j < text.size() && lower(text[i + j]) == entry.latin[j]) ++j;
+      if (entry.latin[j]) continue;
+      out += entry.kana;
+      i += j;
+      matched = true;
+      break;
+    }
+    if (!matched) {
+      out += c == '-' ? "ー" : std::string(1, text[i]);
+      ++i;
+    }
+  }
+  return out;
 }
 
 std::string surnameKey(const std::string_view displayAuthor) {

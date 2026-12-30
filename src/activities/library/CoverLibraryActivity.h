@@ -88,6 +88,14 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
   };
   std::vector<GridItem> gridItems;
   void buildGridItems();
+  enum class BookSort : uint8_t { Original, Title, Author, Read, Added };
+  static BookSort bookSort;
+  std::string searchQuery;
+  std::string searchHeading;
+  void showSortMenu();
+  void openSearch();
+  void refreshReadDates();
+  void refreshGrid();
 
   // Shelves (the header menu's entries)
   struct ShelfInfo {

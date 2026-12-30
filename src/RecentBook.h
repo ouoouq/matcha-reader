@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
@@ -15,6 +16,8 @@ struct RecentBook {
   std::string series;
   float seriesIndex = -1.0f;  // volume number in the series; negative when the book gives none
   bool seriesChecked = false;
+  uint32_t addedTime = 0;  // FAT file timestamp; zero when unavailable
+  int32_t lastReadDay = 0;  // transient reading-history key
 
   bool operator==(const RecentBook& other) const { return path == other.path; }
 };

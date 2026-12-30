@@ -17,6 +17,7 @@
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
+#include "ReadingStatsStore.h"
 #include "SdCardFontSystem.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
@@ -46,7 +47,8 @@ constexpr int RECENT_TAB = 0;
 constexpr int TITLE_TAB = 1;
 constexpr int AUTHOR_TAB = 2;
 // Files is the SD browser: selecting it switches activity (LibraryTabs::activate).
-constexpr int FILES_TAB = AUTHOR_TAB + 1;
+constexpr int ADDED_TAB = AUTHOR_TAB + 1;
+constexpr int FILES_TAB = ADDED_TAB + 1;
 constexpr int TAB_SLOTS = FILES_TAB + 1;
 
 constexpr bool isDescending(const library::SortOrder order) {
@@ -72,8 +74,9 @@ constexpr library::SortOrder orderForTab(const int tab, const uint8_t descending
 const char* tabLabelFor(const int tab) {
   if (tab == TITLE_TAB) return tr(STR_LIBRARY_TAB_TITLE);
   if (tab == AUTHOR_TAB) return tr(STR_LIBRARY_TAB_AUTHOR);
+  if (tab == ADDED_TAB) return tr(STR_LIBRARY_TAB_ADDED);
   if (tab == FILES_TAB) return tr(STR_TAB_FILES);
-  return tr(STR_LIBRARY_TAB_RECENT);
+  return tr(STR_LIBRARY_TAB_READ);
 }
 
 }  // namespace
@@ -122,6 +125,7 @@ void LibraryListActivity::onEnter() {
     LOG_ERR("LIB", "index was built without duplicate detection");
   }
   resolvePinned();
+  applyFilter(true);
 
   // Entered while Confirm was still held (typical when launched from the home
   // menu): ignore its release, or we would open whatever sits at row 0.
@@ -218,7 +222,13 @@ void LibraryListActivity::refreshOverlap() {
     if (pinnedAscRows[i] == 0xFFFF || pinnedAscRows[i] >= total) continue;
     const uint16_t row =
         isDescending(sortOrder) ? static_cast<uint16_t>(total - 1 - pinnedAscRows[i]) : pinnedAscRows[i];
-    overlapRows[overlapCount++] = row;
+    uint16_t position = row;
+    if (readRows && activeTabIndex == RECENT_TAB) {
+      for (int j = 0; j < total; ++j) {
+        if (readRows[j] == row) { position = static_cast<uint16_t>(j); break; }
+      }
+    }
+    overlapRows[overlapCount++] = position;
   }
   std::sort(overlapRows, overlapRows + overlapCount);
 }
@@ -365,7 +375,7 @@ void LibraryListActivity::promptRebuildIndex() {
 
 void LibraryListActivity::resetAfterRebuild() {
   // Sort positions, group starts, and pinned rows all point into the old order.
-  applyFilter();
+  applyFilter(true);
   resolvePinned();
   auto& nav = activeNav();
   const int count = listCount();
@@ -378,6 +388,7 @@ void LibraryListActivity::resetAfterRebuild() {
 }
 
 void LibraryListActivity::promptRemoveRecentBook(const std::string& path, const std::string& title) {
+  RenderLock lock(*this);
   const bool reopenIndex = index.isOpen();
   index.close();
   auto confirmation =
@@ -389,10 +400,12 @@ void LibraryListActivity::promptRemoveRecentBook(const std::string& path, const 
   }
 
   startActivityForResult(std::move(confirmation), [this, path, reopenIndex](const ActivityResult& result) {
+    RenderLock lock(*this);
     swallowHeldReleases();
     if (reopenIndex && !index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot reopen library index");
     if (!result.isCancelled && RECENT_BOOKS.removeByPath(path)) {
       resolvePinned();
+      applyFilter(true);
       closeRouting();
       auto& nav = activeNav();
       const int count = listCount();
@@ -424,6 +437,7 @@ void LibraryListActivity::promptDeleteBook(const int entry) {
 }
 
 void LibraryListActivity::promptDeleteBookByPath(const std::string& path, const std::string& title) {
+  RenderLock lock(*this);
   // The dialog and the delete both want the card; reopen when we resume.
   index.close();
   auto confirmation =
@@ -465,13 +479,14 @@ void LibraryListActivity::openSearch() {
   // No key filtering here on purpose. Greying out the letters that lead nowhere
   // was built, tested on device and removed: a letter you can see but cannot
   // reach reads as a broken keyboard, and the eye keeps returning to it.
-  auto keyboard = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_LIBRARY_SEARCH), query, 48,
-                                                           InputType::Text);
+  auto keyboard = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_LIBRARY_SEARCH_ROMAJI), query, 144,
+                                                           InputType::LibrarySearch);
   if (!keyboard) {
     LOG_ERR("LIB", "OOM: search keyboard");
     return;
   }
   startActivityForResult(std::move(keyboard), [this](const ActivityResult& result) {
+    RenderLock lock(*this);
     swallowHeldReleases();
     if (result.isCancelled) return;
     query = std::get<KeyboardResult>(result.data).text;
@@ -502,6 +517,7 @@ void LibraryListActivity::onTabAction(const int index) {
 }
 
 void LibraryListActivity::selectTab(const int index, const bool toggleIfActive) {
+  RenderLock lock(*this);
 #if FREEINK_CAP_TOUCH
   closeSwipeDelete();
 #endif
@@ -512,11 +528,10 @@ void LibraryListActivity::selectTab(const int index, const bool toggleIfActive) 
   }
   if (toggleIfActive && index == activeTab()) descendingTabs ^= static_cast<uint8_t>(1u << index);
   sortOrder = orderForTab(index, descendingTabs);
+  activeTabIndex = index;
   // The filter and the overlap rows hold positions in the old order, so they
   // must be rebuilt.
-  applyFilter();
-  activeTabIndex = index;
-  refreshOverlap();
+  applyFilter(true);
   // Tab changes happen only while the bar owns focus. A tab's remembered row
   // must not pull focus back into the list after the switch.
   auto& nav = activeNav();
@@ -560,12 +575,12 @@ int LibraryListActivity::rowFor(const int entry) const {
     return filtered[entry];
   }
   const int pinned = pinnedCount();
-  if (pinned == 0) return entry;
+  if (pinned == 0) return readRows ? readRows[entry] : entry;
   int row = entry - pinned;
   for (int i = 0; i < overlapCount; i++) {
     if (overlapRows[i] <= row) row++;
   }
-  return row;
+  return readRows ? readRows[row] : row;
 }
 
 bool LibraryListActivity::groupable() const { return !degraded && !isRecentSort(sortOrder) && bookRowCount() > 0; }
@@ -651,22 +666,78 @@ void LibraryListActivity::restoreExpandedList() {
   requestUpdate();
 }
 
-// One pass over the sort order, keeping what matches. No index, no cache: at the
-// 4096-book format cap this is 4096 comparisons of at most 96 bytes. The result
-// array is allocated once with the exact upper bound and fails back to an
-// explicit message rather than letting vector growth abort the firmware.
-void LibraryListActivity::applyFilter() {
+// Read dates are temporary keys; keep only the 16-bit row permutation.
+void LibraryListActivity::buildReadOrder() {
+  readRows.reset();
+  if (activeTabIndex != RECENT_TAB || index.bookCount() == 0) return;
+  const uint16_t count = index.bookCount();
+  struct DateKey {
+    uint64_t pathHash;
+    int32_t day;
+  };
+  auto keys = makeUniqueNoThrow<DateKey[]>(ReadingStatsStore::MAX_BOOKS + RecentBooksStore::MAX_RECENT_BOOKS);
+  if (!keys) return;
+  size_t keyCount = 0;
+  {
+    ReadingStatsStore::Loaded stats;
+    if (stats.loaded()) {
+      for (const auto& book : READING_STATS_STORE.getBooks()) {
+        if (keyCount >= ReadingStatsStore::MAX_BOOKS) break;
+        keys[keyCount++] = {library::clixPathHash(book.path.data(), book.path.size()), book.lastReadDay};
+      }
+    }
+    const auto& recents = RECENT_BOOKS.getBooks();
+    for (size_t i = 0; i < recents.size() && i < RecentBooksStore::MAX_RECENT_BOOKS; ++i) {
+      const auto& path = recents[i].path;
+      keys[keyCount++] = {library::clixPathHash(path.data(), path.size()), INT32_MAX - static_cast<int32_t>(i)};
+    }
+  }
+  if (keyCount == 0) return;  // arrival order already correct for books without history
+  auto rows = makeUniqueNoThrow<uint16_t[]>(count);
+  auto dates = makeUniqueNoThrow<int32_t[]>(count);
+  if (!rows || !dates) {
+    LOG_ERR("LIB", "OOM: read date order; using recent/arrival order");
+    return;
+  }
+  std::sort(keys.get(), keys.get() + keyCount, [](const DateKey& a, const DateKey& b) {
+    return a.pathHash != b.pathHash ? a.pathHash < b.pathHash : a.day > b.day;
+  });
+  for (uint16_t row = 0; row < count; ++row) {
+    rows[row] = row;
+    dates[row] = 0;
+    library::ClixRecord record{};
+    uint64_t hash = 0;
+    const uint16_t ordinal = index.ordinalForRow(sortOrder, row);
+    if (ordinal == 0xFFFF || !index.readRecord(ordinal, record) || !index.readPathHash(record, hash)) continue;
+    const auto* found = std::lower_bound(keys.get(), keys.get() + keyCount, hash,
+                                        [](const DateKey& key, uint64_t h) { return key.pathHash < h; });
+    if (found != keys.get() + keyCount && found->pathHash == hash) dates[row] = found->day;
+  }
+  const bool desc = isDescending(sortOrder);
+  std::sort(rows.get(), rows.get() + count, [&dates, desc](uint16_t a, uint16_t b) {
+    if (dates[a] != dates[b]) return desc ? dates[a] > dates[b] : dates[a] < dates[b];
+    return a < b;
+  });
+  readRows = std::move(rows);
+}
+
+// Read full title and author for substring search, retaining only matching row numbers.
+void LibraryListActivity::applyFilter(const bool rebuildReadOrder) {
+  RenderLock lock(*this);
   groupsCollapsed = false;
   groupCount = 0;
   filtered.reset();
   filteredCount = 0;
   filterFailed = false;
+  if (rebuildReadOrder) buildReadOrder();
+  refreshOverlap();
   // The header shows the active query in place of the screen title, so the
   // reader can see what narrowed the list without reopening the keyboard.
   headerSearchTitle = query.empty() ? std::string() : "“" + query + "”";
   if (query.empty()) return;
 
   const std::string needle = library::fold(query);
+  const std::string kana = library::fold(library::romajiToKana(query));
   const int total = static_cast<int>(index.bookCount());
   if (total <= 0) return;
 
@@ -679,22 +750,25 @@ void LibraryListActivity::applyFilter() {
 
   uint16_t matchCount = 0;
   std::string author;
-  for (int row = 0; row < total; row++) {
-    const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(row));
+  std::string title;
+  for (int pos = 0; pos < total; pos++) {
+    const uint16_t row = readRows ? readRows[pos] : static_cast<uint16_t>(pos);
+    const uint16_t ordinal = index.ordinalForRow(sortOrder, row);
     library::ClixRecord record{};
     if (ordinal == 0xFFFF || !index.readRecord(ordinal, record)) continue;
-    if (library::matchesQuery(std::string_view(record.fold, record.foldLen), needle)) {
-      matches[matchCount++] = static_cast<uint16_t>(row);
-      continue;
+    // Read the complete title, not only the 96-byte sort-key prefix.
+    if (!index.readTitle(record, title) || title.empty()) {
+      if (!index.readName(record, title)) title.clear();
     }
-    // The stored fold covers the title only, so the author has to be read and
-    // folded here. That is the search most worth having: the reader who knows
-    // the author usually also knows where the book is, while "emily" finding
-    // Alice Hunter is the case the shelf exists to answer.
+    const std::string titleFold = library::fold(title);
     author.clear();
-    if (index.readAuthor(record, author) && library::matchesQuery(library::fold(author), needle)) {
-      matches[matchCount++] = static_cast<uint16_t>(row);
-    }
+    if (index.readAuthor(record, author))
+      author = library::fold(author);
+    else
+      author.clear();
+    if (library::matchesQuery(titleFold, needle) || library::matchesQuery(author, needle) ||
+        library::matchesQuery(titleFold, kana) || library::matchesQuery(author, kana))
+      matches[matchCount++] = row;
   }
   filtered = std::move(matches);
   filteredCount = matchCount;
@@ -704,6 +778,7 @@ void LibraryListActivity::applyFilter() {
 // clear the search, expand collapsed groups, return focus to the tabs, then
 // leave for home.
 void LibraryListActivity::handleBackAction() {
+  RenderLock lock(*this);
   auto& nav = activeNav();
   if (!query.empty()) {
     query.clear();
