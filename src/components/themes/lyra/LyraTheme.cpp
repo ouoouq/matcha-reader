@@ -591,18 +591,29 @@ void LyraTheme::drawEmptyRecents(const GfxRenderer& renderer, const Rect rect) c
   renderer.drawText(UI_10_FONT_ID, rect.x + padding, rect.y + rect.height / 2 + 2, tr(STR_START_READING), true);
 }
 
+HomeMenuPage LyraTheme::getHomeMenuPage(const GfxRenderer& renderer, Rect rect, int buttonCount,
+                                      int selectedIndex) const {
+  const int fullPitch = LyraMetrics::values.menuRowHeight + LyraMetrics::values.menuSpacing;
+  // Tighten rows only while their icons and text still fit; paginate longer menus.
+  const int minPitch = std::min(fullPitch, std::max(mainMenuIconSize, renderer.getLineHeight(UI_12_FONT_ID)) + 4);
+  const int rows = std::max(1, std::min(buttonCount, rect.height / minPitch));
+  const int pitch = std::min(fullPitch, rect.height / rows);
+  const int rowHeight = std::min(LyraMetrics::values.menuRowHeight, pitch - 4);
+  if (rect.height < minPitch) return HomeMenuPage::paged(0, selectedIndex, rect.height, rowHeight, pitch);
+  return HomeMenuPage::paged(buttonCount, selectedIndex, rect.height, rowHeight, pitch);
+}
+
 void LyraTheme::drawButtonMenu(GfxRenderer& renderer, Rect rect, int buttonCount, int selectedIndex,
                                const std::function<std::string(int index)>& buttonLabel,
                                const std::function<UIIcon(int index)>& rowIcon) const {
-  const bool prewarmed = prewarmRows(renderer, UI_12_FONT_ID, 1 << EpdFontFamily::REGULAR, 0, buttonCount, buttonLabel);
-  // Rows keep their full height while they fit; a longer menu tightens the pitch so the last row
-  // stays clear of the button hints.
-  const int fullPitch = LyraMetrics::values.menuRowHeight + LyraMetrics::values.menuSpacing;
-  const int pitch = buttonCount > 0 ? std::min(fullPitch, rect.height / buttonCount) : fullPitch;
-  const int rowHeight = std::min<int>(LyraMetrics::values.menuRowHeight, pitch - 4);
-  for (int i = 0; i < buttonCount; ++i) {
-    int tileWidth = rect.width - LyraMetrics::values.contentSidePadding * 2;
-    Rect tileRect = Rect{rect.x + LyraMetrics::values.contentSidePadding, rect.y + i * pitch, tileWidth, rowHeight};
+  const auto page = getHomeMenuPage(renderer, rect, buttonCount, selectedIndex);
+  const bool prewarmed = prewarmRows(renderer, UI_12_FONT_ID, 1 << EpdFontFamily::REGULAR, page.firstIndex,
+                                    page.firstIndex + page.visibleCount, buttonLabel);
+  const int rowHeight = page.rowHeight;
+  for (int row = 0; row < page.visibleCount; ++row) {
+    const int i = page.indexForRow(row);
+    const int tileWidth = rect.width - LyraMetrics::values.contentSidePadding * 2;
+    const Rect tileRect{rect.x + LyraMetrics::values.contentSidePadding, page.rowTop(rect.y, row), tileWidth, rowHeight};
 
     const bool selected = selectedIndex == i;
 
@@ -628,5 +639,6 @@ void LyraTheme::drawButtonMenu(GfxRenderer& renderer, Rect rect, int buttonCount
 
     renderer.drawText(UI_12_FONT_ID, textX, textY, label, true);
   }
+  drawHomeMenuScrollbar(renderer, rect, buttonCount, page);
   if (prewarmed) releaseRowPrewarm(renderer);
 }

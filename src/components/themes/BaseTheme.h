@@ -281,9 +281,7 @@ class BaseTheme {
   static void drawHintLabel(const GfxRenderer& renderer, int fontId, const char* label, int x, int boxWidth, int boxTop,
                             int boxHeight);
   virtual void drawSideButtonHints(const GfxRenderer& renderer, const char* topBtn, const char* bottomBtn) const;
-  // Menu row height as DRAWN by drawButtonMenu. HomeActivity builds its touch
-  // grid from this, so hit bands always match the visuals (RoundedRaff derives
-  // its row height from the font, not the metrics table).
+  // HomeMenuPage supplies the same row geometry to drawing and touch hit testing.
   virtual int getMenuRowHeight(const GfxRenderer& renderer) const;
   virtual HomeMenuPage getHomeMenuPage(const GfxRenderer& renderer, Rect rect, int buttonCount,
                                        int selectedIndex) const;
@@ -431,6 +429,7 @@ class BaseTheme {
   static void drawBatteryLightningBolt(const GfxRenderer& renderer, int boltX, int boltY);
 
  protected:
+  void drawHomeMenuScrollbar(const GfxRenderer& renderer, Rect rect, int buttonCount, const HomeMenuPage& page) const;
   // Prewarm the font cache for rows [first, end) of a list/menu before drawing them. Non-Latin
   // labels (Japanese file names, or the whole UI language set to Japanese) otherwise go through
   // FontDecompressor's single hot-group fallback: one full ~64KB group decompression per glyph

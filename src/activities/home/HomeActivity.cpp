@@ -561,7 +561,7 @@ void HomeActivity::loop() {
     const auto page = GUI.getHomeMenuPage(renderer, menuRect, renderedMenuCount, displayedSelection);
     int menuRow = -1;
     const auto menuTouch =
-        mappedInput.rowTouch(menuRow, menuTop, page.rowStep, page.visibleCount, 0, INT32_MAX, page.rowHeight);
+        mappedInput.rowTouch(menuRow, page.rowTop(menuTop), page.rowStep, page.visibleCount, 0, INT32_MAX, page.rowHeight);
     if (menuTouch != MappedInputManager::RowTouch::None) {
       const int menuIndex = page.indexForRow(menuRow);
       if (menuIndex >= 0 && menuTouch != MappedInputManager::RowTouch::Down) {

@@ -198,15 +198,14 @@ void RoundedRaffTheme::drawButtonMenu(GfxRenderer& renderer, Rect rect, int butt
   const int rowX = rect.x + sidePadding;
   const auto page = getHomeMenuPage(renderer, rect, buttonCount, selectedIndex);
   const int rowHeight = page.rowHeight;
-  const int rowStep = page.rowStep;
   const int pageStartIndex = page.firstIndex;
-  const int menuTop = rect.y;
   const int textLineHeight = renderer.getLineHeight(kTitleFontId);
   const int menuMaxWidth = std::max(0, rect.width - sidePadding * 2);
 
-  for (int i = pageStartIndex; i < pageStartIndex + page.visibleCount; ++i) {
+  for (int row = 0; row < page.visibleCount; ++row) {
+    const int i = page.indexForRow(row);
     const std::string label = buttonLabel(i);
-    const int rowY = menuTop + (i - pageStartIndex) * rowStep;
+    const int rowY = page.rowTop(rect.y, row);
     constexpr int kRowPaddingX = 40;  // 20px L/R
     const int maxLabelWidth = std::max(0, menuMaxWidth - kRowPaddingX);
     const std::string truncatedLabel =

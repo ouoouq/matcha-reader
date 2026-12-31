@@ -1153,27 +1153,43 @@ void BaseTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
 
 int BaseTheme::getMenuRowHeight(const GfxRenderer&) const { return UITheme::getInstance().getMetrics().menuRowHeight; }
 
-HomeMenuPage BaseTheme::getHomeMenuPage(const GfxRenderer& renderer, Rect, int buttonCount, int) const {
-  const int height = getMenuRowHeight(renderer);
-  return HomeMenuPage::unpaged(buttonCount, height, height + UITheme::getInstance().getMetrics().menuSpacing);
+HomeMenuPage BaseTheme::getHomeMenuPage(const GfxRenderer&, Rect rect, int buttonCount, int selectedIndex) const {
+  const auto& metrics = BaseMetrics::values;
+  return HomeMenuPage::paged(buttonCount, selectedIndex, rect.height, metrics.menuRowHeight,
+                             metrics.menuRowHeight + metrics.menuSpacing, metrics.verticalSpacing);
+}
+
+void BaseTheme::drawHomeMenuScrollbar(const GfxRenderer& renderer, Rect rect, int buttonCount,
+                                     const HomeMenuPage& page) const {
+  if (page.capacity <= 0 || buttonCount <= page.capacity) return;
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const int barHeight = rect.height - page.topOffset;
+  const int thumbHeight = std::min(barHeight, std::max(10, barHeight * page.capacity / buttonCount));
+  const int lastStart = buttonCount - page.capacity;
+  const int thumbY = page.rowTop(rect.y) +
+                     std::min(page.firstIndex, lastStart) * (barHeight - thumbHeight) / lastStart;
+  const int barX = rect.x + rect.width - metrics.scrollBarRightOffset - metrics.scrollBarWidth;
+  renderer.fillRect(barX, thumbY, metrics.scrollBarWidth, thumbHeight);
 }
 
 void BaseTheme::drawButtonMenu(GfxRenderer& renderer, Rect rect, int buttonCount, int selectedIndex,
                                const std::function<std::string(int index)>& buttonLabel,
                                const std::function<UIIcon(int index)>& rowIcon) const {
-  const bool prewarmed = prewarmRows(renderer, UI_10_FONT_ID, 1 << EpdFontFamily::REGULAR, 0, buttonCount, buttonLabel);
-  for (int i = 0; i < buttonCount; ++i) {
-    const int tileY = BaseMetrics::values.verticalSpacing + rect.y +
-                      static_cast<int>(i) * (BaseMetrics::values.menuRowHeight + BaseMetrics::values.menuSpacing);
+  const auto page = getHomeMenuPage(renderer, rect, buttonCount, selectedIndex);
+  const bool prewarmed = prewarmRows(renderer, UI_10_FONT_ID, 1 << EpdFontFamily::REGULAR, page.firstIndex,
+                                    page.firstIndex + page.visibleCount, buttonLabel);
+  for (int row = 0; row < page.visibleCount; ++row) {
+    const int i = page.indexForRow(row);
+    const int tileY = page.rowTop(rect.y, row);
 
     const bool selected = selectedIndex == i;
 
     if (selected) {
       renderer.fillRect(rect.x + BaseMetrics::values.contentSidePadding, tileY,
-                        rect.width - BaseMetrics::values.contentSidePadding * 2, BaseMetrics::values.menuRowHeight);
+                        rect.width - BaseMetrics::values.contentSidePadding * 2, page.rowHeight);
     } else {
       renderer.drawRect(rect.x + BaseMetrics::values.contentSidePadding, tileY,
-                        rect.width - BaseMetrics::values.contentSidePadding * 2, BaseMetrics::values.menuRowHeight);
+                        rect.width - BaseMetrics::values.contentSidePadding * 2, page.rowHeight);
     }
 
     std::string labelStr = buttonLabel(i);
@@ -1181,11 +1197,11 @@ void BaseTheme::drawButtonMenu(GfxRenderer& renderer, Rect rect, int buttonCount
     const int textWidth = renderer.getTextWidth(UI_10_FONT_ID, label);
     const int textX = rect.x + (rect.width - textWidth) / 2;
     const int lineHeight = renderer.getLineHeight(UI_10_FONT_ID);
-    const int textY =
-        tileY + (BaseMetrics::values.menuRowHeight - lineHeight) / 2;  // vertically centered assuming y is top of text
+    const int textY = tileY + (page.rowHeight - lineHeight) / 2;
     // Invert text when the tile is selected, to contrast with the filled background
     renderer.drawText(UI_10_FONT_ID, textX, textY, label, selectedIndex != i);
   }
+  drawHomeMenuScrollbar(renderer, rect, buttonCount, page);
   if (prewarmed) releaseRowPrewarm(renderer);
 }
 

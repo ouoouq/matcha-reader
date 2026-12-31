@@ -67,7 +67,7 @@ jobs:
       - name: Host XTC cover regression
         run: python test/test_xtc_cover_thumbnails.py
 
-      - name: Host rounded home menu regression
+      - name: Host all-theme home menu regression
         run: python test/test_home_menu_pagination.py
 
       - name: Host reader screen refresh regression
@@ -79,6 +79,6 @@ jobs:
       - name: Upload PICCO test firmware
         uses: actions/upload-artifact@v6
         with:
-          name: picco-2.1.0-clean-reader-menus
+          name: picco-2.1.0-all-theme-home-fix
           path: .pio/build/picco-gh_release/firmware.bin
           if-no-files-found: error

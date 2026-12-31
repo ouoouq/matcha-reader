@@ -121,7 +121,7 @@ Read panel by panel, each scaled to the screen, and look up words in the speech 
 
 ### Library and home
 
-In the PICCO fork, tapping a RoundedRaff home menu item on a later page now opens the item shown on that page. The two Library views use their original 2.1.0 sorting and search behavior; the extra PICCO search, sorts and IME are removed for now. Ordinary reading dictionaries are unchanged.
+In the PICCO fork, home menu taps follow the rows shown in Classic, Lyra, Lyra Extended (three covers) and RoundedRaff, including on later pages. Classic and Lyra also paginate when their menu rows do not fit. The two Library views use their original 2.1.0 sorting and search behavior; the extra PICCO search, sorts and IME are removed for now. Ordinary reading dictionaries are unchanged.
 
 A cover grid of every book on the card and a tab bar for Home, Library, File Transfer, Insights and Settings. Tap the title (**All books ▾**) to show one folder as a shelf; the folder button at the top right opens Files. Books from the same series (calibre or EPUB 3 series metadata, or a manga's series) stack into one cover with the book count; open the stack to see the volumes in order. Long-press a cover for insights, Mark as Read and Delete. With the CrossPoint sync server, badges show your furthest position on any device. CrossPoint's list view is still there. See [Guide §3.1](USER_GUIDE.md#31-home-screen) and [§3.4](USER_GUIDE.md#34-library-screen).
 

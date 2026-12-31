@@ -198,6 +198,8 @@ Home is where you start. From here you can open:
 * **Insights** (your [reading insights](#7-reading-insights))
 * **[Settings](#36-settings)**
 
+If the home menu spans multiple pages, move the selection using the Up/Down controls or swipe up/down to reveal more rows, then tap the item shown on screen.
+
 In the **Cover Grid** theme, Home shows book covers instead of a menu. The book you are reading sits in a large card at the top, and the others follow below. The first time the device sees a book, it makes the cover in the background. Until a cover is ready, you see the book's title in its place. Pressing a button pauses this work. If a cover fails, the device tries again the next time you open Home.
 
 **Book options:** Long-press a cover on Home, in the Library or in a shelf. On a device without touch, select the cover and hold **Confirm** for one second. The menu stays open when you let go. It offers:
