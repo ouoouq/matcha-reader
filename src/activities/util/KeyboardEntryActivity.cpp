@@ -4,9 +4,6 @@
 #include <BoardConfig.h>
 #include <HalGPIO.h>
 #include <I18n.h>
-#include <LibraryText.h>
-#include <JapaneseReading.h>
-#include <Memory.h>
 
 #include <algorithm>
 #include <cstring>
@@ -116,18 +113,6 @@ const fui::KeyboardKey URL_SNIP_BOTTOM[] = {UKS("abc", fui::KeyKind::Mode, fui::
                                             UK15("Del", fui::KeyKind::Delete, fui::QWERTY_KEY_BACKSPACE),
                                             UKS("OK", fui::KeyKind::Ok, fui::QWERTY_KEY_ENTER, 2)};
 
-// Search keeps QWERTY; あ and 変換 are fixed Japanese input key symbols in every UI language.
-const fui::KeyboardKey SEARCH_BOTTOM[] = {UKS("?123", fui::KeyKind::Mode, fui::QWERTY_KEY_MODE, 2),
-    UKW(" ", " ", ' ', 2), UKW("あ", nullptr, 2100, 2), UKW("変換", nullptr, 2101, 2),
-    UKS("OK", fui::KeyKind::Ok, fui::QWERTY_KEY_ENTER, 2)};
-const fui::KeyboardRow SEARCH_ROWS[] = {
-    {URL_NUM_ROW, 10, 0}, {URL_ROW1, 10, 0}, {URL_ROW2, 9, 1}, {URL_ROW3, 9, 0}, {SEARCH_BOTTOM, 5, 0}};
-const fui::KeyboardRow SEARCH_SHIFT_ROWS[] = {
-    {URL_NUM_ROW, 10, 0}, {URL_SHIFT_ROW1, 10, 0}, {URL_SHIFT_ROW2, 9, 1},
-    {URL_SHIFT_ROW3, 9, 0}, {SEARCH_BOTTOM, 5, 0}};
-const fui::KeyboardLayout SEARCH_LAYOUT{SEARCH_ROWS, 5};
-const fui::KeyboardLayout SEARCH_SHIFT_LAYOUT{SEARCH_SHIFT_ROWS, 5};
-
 #undef UK
 #undef UKA
 #undef UKW
@@ -152,7 +137,7 @@ void KeyboardEntryActivity::onEnter() {
   cursorPos = text.length();
   // URL layers are EN-arranged app tables; everything else opens on the UI
   // language's layout, or on an enabled one if the user switched that off.
-  layoutId = (inputType == InputType::Url || inputType == InputType::LibrarySearch) ? fui::KeyboardLayoutId::QwertyEn : keyboard_layouts::startingLayout();
+  layoutId = inputType == InputType::Url ? fui::KeyboardLayoutId::QwertyEn : keyboard_layouts::startingLayout();
   // The key only earns its slot in the bottom row with somewhere to go.
   const uint16_t enabledLayouts = keyboard_layouts::enabled();
   showLangKey = (enabledLayouts & (enabledLayouts - 1)) != 0;
@@ -182,7 +167,6 @@ void KeyboardEntryActivity::onExit() { Activity::onExit(); }
 
 const fui::KeyboardLayout& KeyboardEntryActivity::currentLayout() const {
   if (symbols) return fui::builtinKeyboardLayout(layoutId, shifted, true);
-  if (inputType == InputType::LibrarySearch) return shifted ? SEARCH_SHIFT_LAYOUT : SEARCH_LAYOUT;
   if (inputType == InputType::Url) {
     if (urlPanel) return URL_SNIPPET_LAYOUT;
     return shifted ? URL_SHIFT_LAYOUT : URL_LAYOUT;
@@ -341,35 +325,6 @@ bool KeyboardEntryActivity::activateValue(const int16_t value, const bool longPr
       // against Latin's 10/9/9), so the selection has to be re-clamped.
       shifted = false;
       clampSelection();
-      return true;
-    }
-    case KANA_CONVERT_KEY: {
-      const std::string converted = library::romajiToKana(text);
-      if (maxLength && converted.size() > maxLength) return false;
-      text = converted;
-      cursorPos = text.size();
-      return true;
-    }
-    case KANJI_CONVERT_KEY: {
-      if (longPress || text.empty()) return false;
-      // Convert the current space-delimited word, leaving earlier words intact.
-      const size_t split = text.find_last_of(' ');
-      const size_t start = split == std::string::npos ? 0 : split + 1;
-      auto candidates = library::kanjiCandidates(std::string_view(text).substr(start));
-      if (candidates.empty()) return false;
-      RenderLock lock(*this);
-      if (!conversionPopup) conversionPopup = makeUniqueNoThrow<OptionPopup>();
-      if (!conversionPopup) return false;
-      conversionPopup->show(StrId::STR_JAPANESE_CONVERT, std::move(candidates), 0, [this, start](int choice) {
-        RenderLock lock(*this);
-        const std::string value = conversionPopup->optionLabel(choice);
-        if (!maxLength || start + value.size() <= maxLength) {
-          text.replace(start, std::string::npos, value);
-          cursorPos = text.size();
-        }
-        touchRouter.reset();
-      });
-      touchRouter.reset();
       return true;
     }
     case URL_PANEL_KEY:
@@ -594,7 +549,6 @@ fui::Rect KeyboardEntryActivity::keyboardRect() const {
 }
 
 void KeyboardEntryActivity::loop() {
-  if (conversionPopup && conversionPopup->handleInput(mappedInput, [this] { requestUpdate(); })) return;
   int tx = 0;
   int ty = 0;
 
@@ -793,7 +747,6 @@ void KeyboardEntryActivity::loop() {
 }
 
 void KeyboardEntryActivity::render(RenderLock&&) {
-  if (conversionPopup && conversionPopup->processRender(renderer, mappedInput)) return;
   renderer.clearScreen();
 
   const auto pageWidth = renderer.getScreenWidth();

@@ -17,7 +17,7 @@
 namespace BookActionsMenu {
 namespace {
 
-enum class Action : uint8_t { Stats, MarkRead, MarkUnread, Delete, EditReading };
+enum class Action : uint8_t { Stats, MarkRead, MarkUnread, Delete };
 
 void promptDelete(Activity& host, GfxRenderer& renderer, MappedInputManager& input, const std::string& path,
                   const std::string& title, const std::function<void(bool)>& onChanged) {
@@ -64,10 +64,9 @@ void recordFinished(const std::string& path, const bool unfinished) {
 }  // namespace
 
 void show(OptionPopup& popup, Activity& host, GfxRenderer& renderer, MappedInputManager& input, const std::string& path,
-          const std::string& title, const int progressPercent, const std::function<void(bool deleted)>& onChanged,
-          const std::function<void()>& onEditReading) {
-  const char* labels[5];
-  Action actions[5];
+          const std::string& title, const int progressPercent, const std::function<void(bool deleted)>& onChanged) {
+  const char* labels[4];
+  Action actions[4];
   int count = 0;
   const auto add = [&](const char* label, const Action action) {
     labels[count] = label;
@@ -80,12 +79,11 @@ void show(OptionPopup& popup, Activity& host, GfxRenderer& renderer, MappedInput
   // book with no progress at all is already unread.
   if (progressPercent < 100) add(tr(STR_MARK_AS_READ), Action::MarkRead);
   if (progressPercent > 0) add(tr(STR_MARK_AS_UNREAD), Action::MarkUnread);
-  if (onEditReading) add(tr(STR_EDIT_READING), Action::EditReading);
   add(tr(STR_DELETE), Action::Delete);
 
   popup.show(title.c_str(), labels, count, 0,
-             [&host, &renderer, &input, path, title, onChanged, onEditReading, actions, count](const int choice) {
-               if (choice < 0 || choice >= count) return;
+             [&host, &renderer, &input, path, title, onChanged, actions](const int choice) {
+               if (choice < 0 || choice >= 4) return;
                switch (actions[choice]) {
                  case Action::Stats:
                    BookStatsActivity::openFor(host, renderer, input, path, title,
@@ -98,9 +96,6 @@ void show(OptionPopup& popup, Activity& host, GfxRenderer& renderer, MappedInput
                  case Action::MarkUnread:
                    if (markBookUnread(path)) recordFinished(path, true);
                    onChanged(false);
-                   break;
-                 case Action::EditReading:
-                   if (onEditReading) onEditReading();
                    break;
                  case Action::Delete:
                    promptDelete(host, renderer, input, path, title, onChanged);

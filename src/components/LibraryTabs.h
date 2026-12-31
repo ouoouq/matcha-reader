@@ -28,7 +28,7 @@ int count();
 int filesTab();
 
 // The band's tabs with `active` marked, for UiTabBand; returns how many. `tabs` holds MAX_TABS.
-constexpr int MAX_TABS = 5;
+constexpr int MAX_TABS = 4;
 int bandItems(freeink::ui::TabItem* tabs, int active);
 UiTabBand::Options bandOptions(bool focused, bool hasTouch, freeink::ui::ActionId action = 0);
 

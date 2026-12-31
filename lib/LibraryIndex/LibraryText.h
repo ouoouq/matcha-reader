@@ -98,12 +98,6 @@ std::string authorKey(std::string_view author);
 // the first key is pressed.
 bool matchesQuery(std::string_view haystack, std::string_view needle);
 
-// Search-only romaji conversion; incomplete syllables and non-Latin text remain unchanged.
-std::string romajiToKana(std::string_view text);
-
-// Compare titles or author names without allocating keys inside a grid sort.
-int compareBookText(const std::string& a, const std::string& b);
-
 // Ordering key for a shelf sorted by author: surname first, then the rest.
 // "Herman Melville" becomes "melville herman", so the shelf reads C where a library
 // would put it.

@@ -50,6 +50,7 @@ class PageChapterSource final : public ChapterSource {
 
 class ChapterListActivity final : public UiListActivity {
   std::unique_ptr<ChapterSource> source;
+  bool firstPaint_ = true;
 
   // Windowed row buffers: only the rows around the viewport are materialized. An EPUB TOC is
   // read from SD per row and can run to hundreds of entries (547 in a large collection); built up
@@ -76,4 +77,5 @@ class ChapterListActivity final : public UiListActivity {
   explicit ChapterListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                std::unique_ptr<ChapterSource> source);
   void onEnter() override;
+  void render(RenderLock&& lock) override;
 };

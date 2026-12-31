@@ -941,7 +941,6 @@ Fold version 4 preserves leading articles in title sort and search keys.
 Fold version 5 adds manga: a `.matcha` file, and a folder holding `panels.idx`, which is one
 book keyed by that file's size and time and titled by the folder name.
 Fold version 6 drops all Unicode 18.0 Hebrew combining marks, including U+05C8 and U+05C9.
-Fold version 9 normalizes hiragana, katakana, half-width kana and full-width Latin/digits; it keeps composed Japanese voiced kana. The CLX1 record layout is unchanged.
 
 Sections are 512-byte aligned so each starts on an SD block boundary.
 

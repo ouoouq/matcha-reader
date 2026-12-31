@@ -9,6 +9,7 @@
 
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
+#include "ReaderScreenRefresh.h"
 #include "ReaderUtils.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
@@ -369,10 +370,5 @@ void EpubReaderMenuActivity::render(RenderLock&&) {
   renderUi();
 
   drawFooter();
-  // A reader page with images leaves gray charge that a FAST diff cannot drive out,
-  // so the page shows through this screen. One HALF pass on entry scrubs it; moving
-  // the selection afterwards stays fast.
-  const bool scrub = scrubOnEnter_ && firstPaint_;
-  firstPaint_ = false;
-  renderer.displayBuffer(scrub ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
+  renderer.displayBuffer(readerScreenRefresh::takeMode(firstPaint_, scrubOnEnter_));
 }

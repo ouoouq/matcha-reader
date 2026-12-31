@@ -11,6 +11,7 @@
 #include "ClippingStore.h"
 #include "DictionaryDefinitionActivity.h"
 #include "MappedInputManager.h"
+#include "ReaderScreenRefresh.h"
 #include "clippings/ClippingPreview.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
@@ -216,6 +217,7 @@ void EpubReaderClippingListActivity::render(RenderLock&& lock) {
     renderer.clearScreen();
     GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
   }
-  initialListRender = false;
+  const auto mode = readerScreenRefresh::takeMode(initialListRender, /*scrubOnEnter=*/false);
+  if (mode == HalDisplay::FULL_REFRESH) renderer.promoteNextRefresh(mode);
   UiListActivity::render(std::move(lock));
 }

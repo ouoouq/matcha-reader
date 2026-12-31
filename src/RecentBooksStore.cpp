@@ -102,7 +102,6 @@ bool RecentBooksStore::fromJson(JsonVariantConst doc, const size_t maxBooks) {
       LOG_DBG("RBS", "Dropping unresolvable cover path %s", book.coverBmpPath.c_str());
       book.coverBmpPath.clear();
     }
-    book.addedTime = obj["addedTime"] | uint32_t{0};
     book.seriesChecked = obj["seriesChk"] | false;
     book.series = obj["series"] | "";
     book.seriesIndex = obj["seriesIdx"] | -1.0f;
@@ -212,7 +211,6 @@ bool RecentBooksStore::saveBooksToPath(const std::vector<RecentBook>& books, con
       record["title"] = book.title;
       record["author"] = book.author;
       record["coverBmpPath"] = book.coverBmpPath;
-      if (book.addedTime) record["addedTime"] = book.addedTime;
       if (book.seriesChecked) {
         record["seriesChk"] = true;
         if (!book.series.empty()) {

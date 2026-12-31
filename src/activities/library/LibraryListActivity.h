@@ -1,7 +1,6 @@
 #pragma once
 
 #include <LibraryIndexFile.h>
-#include <HalMemory.h>
 
 #include <cstdint>
 #include <memory>
@@ -92,7 +91,6 @@ class LibraryListActivity final : public UiTabListActivity {
   void resetAfterRebuild();
   // Recent-row long-press menu: open / remove from recents / delete / rebuild.
   void showRecentBookOptions(int entry);
-  void prepareReadings();
   void promptRemoveRecentBook(const std::string& path, const std::string& title);
   // Long-press delete owns the gesture where grouping does not apply: the
   // Recent sort, degraded lists, and any active search result.
@@ -118,7 +116,7 @@ class LibraryListActivity final : public UiTabListActivity {
   static void backActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
 
   // Data
-  void applyFilter(bool rebuildReadOrder = false);
+  void applyFilter();
   int bookRowCount() const;
   int rowFor(int entry) const;
   // fileName, when asked for, is the on-card name the row's icon derives from
@@ -161,16 +159,12 @@ class LibraryListActivity final : public UiTabListActivity {
   void resolvePinned();
   // Direction-space translation of the matched rows. Call on sort toggles.
   void refreshOverlap();
-  void buildReadOrder();
-  std::unique_ptr<uint16_t[]> readRows;
-  // Indexed by the original title-sort row, not screen position.
-  HalMemory::PsramBuffer readingInitials;
 
   library::LibraryIndexFile index;
   int activeTabIndex = 0;
   library::SortOrder sortOrder = library::SortOrder::RecentDesc;
-  // One bit per tab; date tabs start descending (newest first).
-  uint8_t descendingTabs = (1u << 0) | (1u << 3);
+  // One bit per tab; Recent starts descending (newest first).
+  uint8_t descendingTabs = 1u << 0;
   // Set when the walk finished but the sort did not, so the screen can say the
   // order is discovery order rather than silently showing a wrong one.
   bool degraded = false;

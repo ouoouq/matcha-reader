@@ -10,6 +10,7 @@
 #include <cstring>
 
 #include "MappedInputManager.h"
+#include "ReaderScreenRefresh.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
@@ -142,8 +143,5 @@ void MangaBookmarksActivity::render(RenderLock&&) {
   if (confirmPopup.processRender(renderer, mappedInput)) return;
   drawFooter();
 
-  // The underlying image page can leave gray charge, so scrub the first paint.
-  const bool scrub = firstPaint_;
-  firstPaint_ = false;
-  renderer.displayBuffer(scrub ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
+  renderer.displayBuffer(readerScreenRefresh::takeMode(firstPaint_, /*scrubOnEnter=*/true));
 }

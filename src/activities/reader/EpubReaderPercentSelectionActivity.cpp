@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "ReaderScreenRefresh.h"
 #include "components/UITheme.h"
 #include "components/UiSliderDialog.h"
 #include "fontIds.h"
@@ -284,8 +285,5 @@ void EpubReaderPercentSelectionActivity::render(RenderLock&&) {
                                    : mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), "-", "+");
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 
-  // See EpubReaderMenuActivity: scrub the image page's gray charge once on entry.
-  const bool scrub = scrubOnEnter_ && firstPaint_;
-  firstPaint_ = false;
-  renderer.displayBuffer(scrub ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
+  renderer.displayBuffer(readerScreenRefresh::takeMode(firstPaint_, scrubOnEnter_));
 }

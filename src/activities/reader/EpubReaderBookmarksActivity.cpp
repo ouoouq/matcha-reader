@@ -9,6 +9,7 @@
 
 #include "../../util/BookmarkFile.h"
 #include "MappedInputManager.h"
+#include "ReaderScreenRefresh.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
@@ -320,8 +321,5 @@ void EpubReaderBookmarksActivity::render(RenderLock&&) {
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), confirmLabel, tr(STR_DIR_UP), tr(STR_DIR_DOWN));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 
-  // See EpubReaderMenuActivity: scrub the image page's gray charge once on entry.
-  const bool scrub = scrubOnEnter_ && firstPaint_;
-  firstPaint_ = false;
-  renderer.displayBuffer(scrub ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
+  renderer.displayBuffer(readerScreenRefresh::takeMode(firstPaint_, scrubOnEnter_));
 }

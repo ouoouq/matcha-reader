@@ -7,6 +7,7 @@
 #include <string>
 
 #include "MappedInputManager.h"
+#include "ReaderScreenRefresh.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
 
@@ -172,4 +173,11 @@ void ChapterListActivity::buildScreen(UiScreen& screen) {
 
 void ChapterListActivity::drawChrome() {
   GUI.drawHeader(renderer, UITheme::getInstance().getHeaderRect(renderer, true, false), tr(STR_SELECT_CHAPTER));
+}
+
+void ChapterListActivity::render(RenderLock&& lock) {
+  const auto mode = readerScreenRefresh::takeMode(firstPaint_, /*scrubOnEnter=*/false);
+  // The base draws the whole list and displays it while the render lock is held.
+  if (mode == HalDisplay::FULL_REFRESH) renderer.promoteNextRefresh(mode);
+  UiListActivity::render(std::move(lock));
 }

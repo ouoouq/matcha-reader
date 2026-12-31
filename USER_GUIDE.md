@@ -246,21 +246,18 @@ In the cover Library (**Matcha Covers**), Browse Files opens from the folder but
 Matcha has two Library screens. Choose one in **Settings → Library → Library View**:
 
 * **Matcha Covers** (the default) shows a grid of book covers. The README describes it.
-* **CrossPoint List** shows a list of titles and authors. Both views support sorting and searching.
+* **CrossPoint List** shows a list of titles and authors. The rest of this section is about the list.
 
-In **Matcha Covers**, the header title says **All books ▾**. Tap it, or press **Confirm** on it, to open a menu with **Sort books**, **Search**, **Clear search**, **All books** and each folder on the card as a shelf. Pick a shelf to show only its books; the title then shows the shelf name. Pick **All books** or press **Back** to show every book again. The folder button at the top right opens **Files**.
+In **Matcha Covers**, the header title says **All books ▾**. Tap it, or press **Confirm** on it, to open a menu with **All books** and each folder on the card as a shelf. Pick a shelf to show only its books; the title then shows the shelf name. Pick **All books** or press **Back** to show every book again. The folder button at the top right opens **Files**.
 
 In **Matcha Covers**, books from the same series show as one stack. The front cover is the volume with the lowest series number, and the badge shows how many books the stack has. Tap the stack or press **Confirm** to see its books in series order, and press **Back** to return. A series with only one book on the card shows as a normal cover. Series come from the book's metadata (calibre or EPUB 3 series, or a manga's series). The Library reads it in the background while you are not pressing buttons, so new books join their stack after a short time.
 
-The list keeps an index of up to 4,096 books on the SD card, so you can find a book without remembering its folder. It has four tabs: **Last read**, **Title**, **Author** and **Added**. An arrow next to a sorted tab shows the sort direction.
+The list keeps an index of up to 4,096 books on the SD card, so you can find a book without remembering its folder. It has three tabs: **Recent**, **Title** and **Author**. An arrow next to a sorted tab shows the sort direction.
 
-* **Last read** shows the ten most recently opened books first, then older books by their recorded last-read day, followed by books without history. Turn on
-  **Hide New Files in Recent** in **Settings → Library** to show only the current recent-store subset (up to ten opened books).
-* **Title** groups books by the first letter of the title. With the optional Japanese dictionary on PICCO, titles are sorted by their prepared or corrected reading and grouped by the first reading character; otherwise hiragana and katakana share a kana order and kanji are ordered by character. Titles that start with a number or a symbol go under `#`. Other alphabets, such as Hebrew, get their own groups.
-* **Author** groups books by author; with prepared readings it orders the author groups by a representative pronunciation so books by the same author stay together.
-* **Added** orders by SD file modification date, not the date a file was first copied.
-
-Search in either view matches title or author. Enter romaji or tap **あ** to convert the text to hiragana (e.g. neko → ねこ); hiragana and katakana match, including substrings. Install the optional dictionary from the `picco-japanese-dictionary` Actions artifact by extracting its `dictionaries/jp` folder into the SD root. The **変換** key converts the final space-separated word and shows up to eight dictionary candidates plus kana; e.g. type neko and choose 猫. After preparation, a kana or romaji query also finds kanji via their cached readings, without choosing a kanji candidate. Long-press a cover or a row, then choose **Edit pronunciation** and Title or Author. Use kana or romaji (not kanji), or leave it empty to reset to the prepared reading. On grouped lists, use Last read or Added for the row menu. After the library scan completes, choose **Prepare Japanese readings** from the cover-view header menu, or long-press a row in Last read or Added in the list view. Preparation displays progress; tap the screen or press Back to stop and run it again later. Repeat after adding books, changing metadata, or updating the dictionary. Search and sort use the completed cached readings; missing readings fall back to the literal title or author. Some names and long or unusual titles cannot be inferred correctly. Manual corrections are tied to the file path and metadata, so re-enter them after a rename or metadata change. Without the dictionary, the conversion key offers kana only. The feature is offline and works only on library search/readings, not password or URL fields. A book without author metadata can be searched by its displayed title or filename. Explicit sorts and search in the cover view display individual volumes; clear the search and choose Default to restore series stacks. The cover view sorts authors by displayed name; the indexed list uses surname order for space-separated Western names.
+* **Recent** shows the ten books you opened most recently first, then the rest of your books by file date. Turn on
+  **Hide New Files in Recent** in **Settings → Library** to show only the books you opened.
+* **Title** groups books by the first letter of the title. Titles that start with a number or a symbol go under `#`. Other alphabets, such as Hebrew, get their own groups.
+* **Author** groups books by author.
 * The folder button at the top right opens Browse Files. With buttons, press **Right** on the tabs to select it, then **Confirm**. Press **Back** at the top of the card to return to the list.
 
 `My Clippings.txt` and `crash_report.txt` are not listed. They stay in **Browse Files**.
@@ -271,10 +268,10 @@ On a device with buttons only:
 * Press **Confirm** to open the selected book.
 * Press **Back** to move the cursor from the list up to the tabs.
 * On the tabs, press **Confirm** to go to the next tab, and hold **Confirm** to reverse the sort direction. Press **Left** (or **Up**) to open Search. Press **Down** to return to the list.
-* In **Last read**, **Added**, search results, hold **Confirm** on a book for a menu with **Open**, **Delete**, **Refresh Library**, **Edit pronunciation** and **Prepare Japanese readings**. The recent-store rows also offer removal from recents.
-* In **Title** or **Author** lists without an active search, hold **Confirm** on a book to fold the list into its letter or author groups. The group you were in stays selected. Press **Confirm** to open a group, or **Back** to return to the exact book you came from.
+* In **Recent**, hold **Confirm** on a book for a menu with **Open**, **Delete**, **Refresh Library** and an option to remove it from the recent books.
+* In **Title** or **Author**, hold **Confirm** on a book to fold the list into its letter or author groups. The group you were in stays selected. Press **Confirm** to open a group, or **Back** to return to the exact book you came from.
 
-On a touch device, tap a tab, a book or the Search icon. Tap the tab you are on to reverse its sort. Swipe to scroll. Long-press a book in **Last read**, **Added**, search results for the book menu. Long-press a book in grouped **Title** or **Author** lists to fold the list into groups, then tap a group to open it. The header icons are, from the right: the folder opens **Files**, the magnifier opens Search, and the arrows rebuild the index (**Refresh Library**). You can also rebuild it by long-pressing a book in **Last read** or **Added** and choosing **Refresh Library**.
+On a touch device, tap a tab, a book or the Search icon. Tap the tab you are on to reverse its sort. Swipe to scroll. Long-press a book in **Recent** for the book menu. Long-press a book in **Title** or **Author** to fold the list into groups, then tap a group to open it. The header icons are, from the right: the folder opens **Files**, the magnifier opens Search, and the arrows rebuild the index (**Refresh Library**). You can also rebuild it by long-pressing a book in **Recent** and choosing **Refresh Library**.
 
 The device builds the index the first time you open the list. If you add or change books later, use **Settings → Library → Refresh Library**. The **Use Book Metadata** setting in the same place decides whether the index uses the title and author stored inside each book.
 
