@@ -156,7 +156,7 @@ A wallpaper over the page you were reading. The book shows through. See [Guide Â
 - XTC and manga: tap a bookmark to open its page; hold it (or hold Confirm on a button device) to confirm deletion.
 - XTC: after jumping to a bookmark, chapter or percentage, the reader menu shows **Jump Back** with the original page number. Choosing it again toggles back to the other position. XTC Jump Back is kept while the reader is open.
 - XTC/XTH cover thumbnails use area averaging and error diffusion to preserve midtones while retaining fast one-bit Home and Library updates. Older XTC thumbnails regenerate automatically.
-- On PICCO, opening the full-screen Reader Menu, Select Chapter, Bookmarks, Go to Percent or Clippings uses one full refresh to reduce ghosting from the book page. Navigation within those screens and normal page turns keep the existing refresh behavior.
+- On PICCO, opening the full-screen Reader Menu, Select Chapter, Bookmarks, Go to Percent or Clippings uses one full refresh to reduce ghosting from the book page. Navigation within those screens and normal page turns keep the existing refresh behavior. The end-of-book ticket also uses a full refresh when drawn on PICCO; moving the button selection remains fast.
 - Clippings and highlights work in vertical text too
 - Translate the selected text from the touch selection bar
 - Optimize EPUB on upload: splits single-file novels into chapters and fits images to the screen

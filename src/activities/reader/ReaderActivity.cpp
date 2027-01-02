@@ -1,5 +1,6 @@
 #include "ReaderActivity.h"
 
+#include <BoardConfig.h>
 #include <FontCacheManager.h>
 #include <FsHelpers.h>
 #include <HalStorage.h>
@@ -321,7 +322,9 @@ bool ReaderActivity::renderEndOfBook(const char* logTag) {
     renderer.drawCenteredText(UI_12_FONT_ID, renderer.getScreenHeight() * 3 / 8, tr(STR_END_OF_BOOK), true,
                               EpdFontFamily::BOLD);
   }
-  renderer.displayBuffer();
+  // The ticket replaces the whole reading page; scrub PICCO's retained page image.
+  // Selection-only repaints above keep their fast refresh.
+  renderer.displayBuffer(BoardConfig::isPicco() ? HalDisplay::FULL_REFRESH : HalDisplay::FAST_REFRESH);
   // Credits the last page's dwell and brings the session's progress to the end of the book.
   markPageRendered();
   return true;

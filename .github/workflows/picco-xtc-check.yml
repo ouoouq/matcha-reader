@@ -79,6 +79,6 @@ jobs:
       - name: Upload PICCO test firmware
         uses: actions/upload-artifact@v6
         with:
-          name: picco-2.1.0-all-theme-home-fix
+          name: picco-2.1.0-end-of-book-refresh
           path: .pio/build/picco-gh_release/firmware.bin
           if-no-files-found: error
